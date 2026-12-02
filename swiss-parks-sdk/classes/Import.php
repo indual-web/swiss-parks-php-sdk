@@ -90,9 +90,8 @@ class Import
 			// Import custom layers
 			foreach ($this->streamXmlElements($tmpPath, 'MapLayer') as $reader) {
 
-				$layer = simplexml_load_string($reader->readOuterXml(), SimpleXMLElement::class, LIBXML_NONET);
-
-				if (empty($layer->URL)) {
+				$layer = simplexml_load_string($reader->readOuterXml(), SimpleXMLElement::class, LIBXML_NONET | LIBXML_PARSEHUGE);
+				if ($layer === false || empty($layer->URL)) {
 					continue;
 				}
 
@@ -294,715 +293,715 @@ class Import
 			$ctrDeleted = 0;
 			$offersChecklist = [];
 
-			// Stream offers chunk by chunk, the export is never loaded as a whole
+			// Stream offers one by one and commit in chunks of 300, so only one SimpleXML node is in memory at a time
+			$chunkSize = 300;
 			$chunkIndex = 0;
-			foreach ($this->streamOfferChunks($tmpPath, 300) as $offersChunk) {
+			$chunkProcessed = 0;
+			$chunkImportedIds = [];
+			foreach ($this->streamXmlElements($tmpPath, 'Offer') as $reader) {
 
-				$chunkIndex++;
-				$chunkImportedIds = [];
+				if ($chunkProcessed >= $chunkSize) {
+					$this->flushImportChunk($chunkIndex, $chunkImportedIds, $chunkProcessed);
+				}
 
-				// Import every offer
-				foreach ($offersChunk as $offer) {
+				$chunkProcessed++;
+				$offer = simplexml_load_string($reader->readOuterXml(), SimpleXMLElement::class, LIBXML_NONET | LIBXML_PARSEHUGE);
+				if ($offer === false) {
+					continue;
+				}
 
-					// Init offer
-					$offerId = intval($offer->attributes()->identifier);
-					$deletedAt = $offer->attributes()->deletedAt;
-					$status = $offer->attributes()->status;
+				// Init offer
+				$offerId = intval($offer->attributes()->identifier);
+				$deletedAt = $offer->attributes()->deletedAt;
+				$status = $offer->attributes()->status;
 
-					// Check if offer should be deleted
-					if (! empty($deletedAt) || ($status != OfferStatus::ACTIVE)) {
-						if ($force == false) {
+				// Check if offer should be deleted
+				if (! empty($deletedAt) || ($status != OfferStatus::ACTIVE)) {
+					if ($force == false) {
 
-							// Delete offer from db and continue
-							$this->sdk->db->delete('offer', ['offer_id' => $offerId]);
-							$this->sdk->logger->info("\tDeleted offer with ID " . $offerId);
-							$ctrDeleted++;
-						}
-
-						continue;
+						// Delete offer from db and continue
+						$this->sdk->db->delete('offer', ['offer_id' => $offerId]);
+						$this->sdk->logger->info("\tDeleted offer with ID " . $offerId);
+						$ctrDeleted++;
 					}
 
-					// Set offer data
-					$fields = [
-						'park_id' => (int)$offer->ParkId,
-						'park' => (string)$offer->Park,
-						'institution' => $this->formatContactAddress($offer->Institution),
-						'institution_location' => (string)$offer->Institution->Locality,
-						'institution_is_park_partner' => (int)$offer->Institution->ParkPartner,
-						'contact' => $this->formatContactAddress($offer->Contact),
-						'contact_is_park_partner' => (int)$offer->Contact->ParkPartner,
-						'is_hint' => ! empty((int) $offer->IsHint) ? 1 : 0,
-						'barrier_free' => (int)$offer->BarrierFree,
-						'learning_opportunity' => (int)$offer->LearningOpportunity,
-						'child_friendly' => (int)$offer->ChildFriendly,
-						'latitude' => (float)$offer->Latitude,
-						'longitude' => (float)$offer->Longitude,
-						'keywords' => (string)$offer->Keywords,
-						'created_at' => Date::normalizeDateTime($offer->attributes()->createdAt),
-						'modified_at' => Date::normalizeDateTime($offer->attributes()->modifiedAt),
-					];
+					continue;
+				}
 
-					// Error handling
-					if (! $this->insertOrUpdate('offer', $fields, ['offer_id' => $offerId])) {
-						$this->sdk->logger->error("Database error (offer id " . $offerId . "): " . $this->sdk->db->getLastError());
-						continue;
-					}
+				// Set offer data
+				$fields = [
+					'park_id' => (int)$offer->ParkId,
+					'park' => (string)$offer->Park,
+					'institution' => $this->formatContactAddress($offer->Institution),
+					'institution_location' => (string)$offer->Institution->Locality,
+					'institution_is_park_partner' => (int)$offer->Institution->ParkPartner,
+					'contact' => $this->formatContactAddress($offer->Contact),
+					'contact_is_park_partner' => (int)$offer->Contact->ParkPartner,
+					'is_hint' => ! empty((int) $offer->IsHint) ? 1 : 0,
+					'barrier_free' => (int)$offer->BarrierFree,
+					'learning_opportunity' => (int)$offer->LearningOpportunity,
+					'child_friendly' => (int)$offer->ChildFriendly,
+					'latitude' => (float)$offer->Latitude,
+					'longitude' => (float)$offer->Longitude,
+					'keywords' => (string)$offer->Keywords,
+					'created_at' => Date::normalizeDateTime($offer->attributes()->createdAt),
+					'modified_at' => Date::normalizeDateTime($offer->attributes()->modifiedAt),
+				];
 
-					// Categories, most park exports only contain the assigned categories but queries need the full chain up to the root
-					$categoryIds = [];
-					foreach ($offer->Categories->Category as $category) {
-						$categoryId = (int) $category->attributes()->identifier;
-						$categoryIds = array_merge($categoryIds, [$categoryId], $this->sdk->model->getCategoryPath($categoryId));
-					}
-					$categoryIds = array_unique($categoryIds);
-					sort($categoryIds);
+				// Error handling
+				if (! $this->insertOrUpdate('offer', $fields, ['offer_id' => $offerId])) {
+					$this->sdk->logger->error("Database error (offer id " . $offerId . "): " . $this->sdk->db->getLastError());
+					continue;
+				}
 
-					$this->sdk->db->delete('category_link', ['offer_id' => $offerId]);
-					foreach ($categoryIds as $categoryId) {
-						$this->sdk->db->insert('category_link', ['offer_id' => $offerId, 'category_id' => $categoryId]);
-					}
+				// Categories, most park exports only contain the assigned categories but queries need the full chain up to the root
+				$categoryIds = [];
+				foreach ($offer->Categories->Category as $category) {
+					$categoryId = (int) $category->attributes()->identifier;
+					$categoryIds = array_merge($categoryIds, [$categoryId], $this->sdk->model->getCategoryPath($categoryId));
+				}
+				$categoryIds = array_unique($categoryIds);
+				sort($categoryIds);
 
-					// Offer i18n
-					$i18n = [];
-					foreach ($this->mappings['langs'] as $lang) {
-						$i18n[$lang] = [];
-					}
+				$this->sdk->db->delete('category_link', ['offer_id' => $offerId]);
+				foreach ($categoryIds as $categoryId) {
+					$this->sdk->db->insert('category_link', ['offer_id' => $offerId, 'category_id' => $categoryId]);
+				}
 
-					// Clean i18n data
-					$this->sdk->db->delete('offer_i18n', ['offer_id' => $offerId]);
+				// Offer i18n
+				$i18n = [];
+				foreach ($this->mappings['langs'] as $lang) {
+					$i18n[$lang] = [];
+				}
 
-					// Define i18n fields
-					$i18nFields = [
-						'Title' => 'title',
-						'Abstract' => 'abstract',
-						'MediumDescription' => 'description_medium',
-						'LongDescription' => 'description_long',
-						'AdditionalInfos' => 'additional_informations',
-						'Details' => 'details',
-						'PriceInfos' => 'price',
-						'LocationDetails' => 'location_details',
-						'OpeningHours' => 'opening_hours',
-						'OtherInfrastructure' => 'other_infrastructure',
-						'Benefits' => 'benefits',
-						'Requirements' => 'requirements',
-						'CateringInfos' => 'catering_informations',
-						'MaterialRent' => 'material_rent',
-						'SafetyInstructions' => 'safety_instructions',
-						'Signalization' => 'signalization',
-						'ProjectInitialSituation' => 'project_initial_situation',
-						'ProjectGoal' => 'project_goal',
-						'ProjectFurtherInformation' => 'project_further_information',
-						'ProjectResults' => 'project_results',
-						'ProjectPartner' => 'project_partner',
-					];
+				// Clean i18n data
+				$this->sdk->db->delete('offer_i18n', ['offer_id' => $offerId]);
 
-					// Setup i18n values
-					$availableLanguages = [];
-					foreach ($i18nFields as $xmlNodeName => $dbColumnName) {
+				// Define i18n fields
+				$i18nFields = [
+					'Title' => 'title',
+					'Abstract' => 'abstract',
+					'MediumDescription' => 'description_medium',
+					'LongDescription' => 'description_long',
+					'AdditionalInfos' => 'additional_informations',
+					'Details' => 'details',
+					'PriceInfos' => 'price',
+					'LocationDetails' => 'location_details',
+					'OpeningHours' => 'opening_hours',
+					'OtherInfrastructure' => 'other_infrastructure',
+					'Benefits' => 'benefits',
+					'Requirements' => 'requirements',
+					'CateringInfos' => 'catering_informations',
+					'MaterialRent' => 'material_rent',
+					'SafetyInstructions' => 'safety_instructions',
+					'Signalization' => 'signalization',
+					'ProjectInitialSituation' => 'project_initial_situation',
+					'ProjectGoal' => 'project_goal',
+					'ProjectFurtherInformation' => 'project_further_information',
+					'ProjectResults' => 'project_results',
+					'ProjectPartner' => 'project_partner',
+				];
 
-						// Node is set in xml
-						if (! empty($offer->{$xmlNodeName})) {
-							foreach ($offer->{$xmlNodeName} as $node) {
-								$lang = (string)$node->attributes()->language;
-								$availableLanguages[$lang] = null;
-								$i18n[$lang][$dbColumnName] = (string)$node;
-							}
-						}
+				// Setup i18n values
+				$availableLanguages = [];
+				foreach ($i18nFields as $xmlNodeName => $dbColumnName) {
 
-						// Node is not set > clean this value from db
-						else {
-							foreach (array_keys($availableLanguages) as $lang) {
-								$i18n[$lang][$dbColumnName] = '';
-							}
-						}
-					}
-
-					// Route condition
-					if (! empty($offer->RouteConditions->RouteCondition)) {
-						foreach ($offer->RouteConditions->RouteCondition as $node) {
+					// Node is set in xml
+					if (! empty($offer->{$xmlNodeName})) {
+						foreach ($offer->{$xmlNodeName} as $node) {
 							$lang = (string)$node->attributes()->language;
-							$i18n[$lang]['route_condition'] = (string)$node;
+							$availableLanguages[$lang] = null;
+							$i18n[$lang][$dbColumnName] = (string)$node;
 						}
 					}
 
-					// Route condition details
-					if (! empty($offer->RouteConditions->RouteConditionDetails)) {
-						foreach ($offer->RouteConditions->RouteConditionDetails as $node) {
+					// Node is not set > clean this value from db
+					else {
+						foreach (array_keys($availableLanguages) as $lang) {
+							$i18n[$lang][$dbColumnName] = '';
+						}
+					}
+				}
+
+				// Route condition
+				if (! empty($offer->RouteConditions->RouteCondition)) {
+					foreach ($offer->RouteConditions->RouteCondition as $node) {
+						$lang = (string)$node->attributes()->language;
+						$i18n[$lang]['route_condition'] = (string)$node;
+					}
+				}
+
+				// Route condition details
+				if (! empty($offer->RouteConditions->RouteConditionDetails)) {
+					foreach ($offer->RouteConditions->RouteConditionDetails as $node) {
+						$lang = (string)$node->attributes()->language;
+						$i18n[$lang]['route_condition_details'] = (string)$node;
+					}
+				}
+
+				// Offer route url
+				if (isset($offer->Route->URL)) {
+					foreach ($offer->Route->URL as $url) {
+						$lang = (string)$url->attributes()->language;
+						$i18n[$lang]['route_url'] = (string)$url;
+					}
+				}
+
+				// Insert internal informations
+				$i18nFieldsIntern = [
+					'Costs' => 'costs',
+					'Funding' => 'funding',
+					'Partner' => 'partner',
+					'Remarks' => 'remarks',
+				];
+				foreach ($i18nFieldsIntern as $xmlNodeName => $dbColumnName) {
+
+					// Clean data
+					$this->sdk->db->update('offer_i18n', [$dbColumnName => null], ['offer_id' => $offerId]);
+
+					// Node is set in xml
+					if (! empty($offer->InternalInformations->{$xmlNodeName})) {
+						foreach ($offer->InternalInformations->{$xmlNodeName} as $node) {
 							$lang = (string)$node->attributes()->language;
-							$i18n[$lang]['route_condition_details'] = (string)$node;
+							$availableLanguages[$lang] = null;
+							$i18n[$lang][$dbColumnName] = (string)$node;
 						}
 					}
-
-					// Offer route url
-					if (isset($offer->Route->URL)) {
-						foreach ($offer->Route->URL as $url) {
-							$lang = (string)$url->attributes()->language;
-							$i18n[$lang]['route_url'] = (string)$url;
-						}
-					}
-
-					// Insert internal informations
-					$i18nFieldsIntern = [
-						'Costs' => 'costs',
-						'Funding' => 'funding',
-						'Partner' => 'partner',
-						'Remarks' => 'remarks',
-					];
-					foreach ($i18nFieldsIntern as $xmlNodeName => $dbColumnName) {
-
-						// Clean data
-						$this->sdk->db->update('offer_i18n', [$dbColumnName => null], ['offer_id' => $offerId]);
-
-						// Node is set in xml
-						if (! empty($offer->InternalInformations->{$xmlNodeName})) {
-							foreach ($offer->InternalInformations->{$xmlNodeName} as $node) {
-								$lang = (string)$node->attributes()->language;
-								$availableLanguages[$lang] = null;
-								$i18n[$lang][$dbColumnName] = (string)$node;
-							}
-						}
-
-					}
-
-					// Insert or update i18n data for offer
-					foreach ($i18n as $language => $data) {
-						if (! empty($data)) {
-							$this->insertOrUpdate('offer_i18n', $data, ['offer_id' => $offerId, 'language' => $language]);
-						}
-					}
-
-					// Dates
-					$this->sdk->db->delete('offer_date', ['offer_id' => $offerId]);
-					if (! empty($offer->Dates)) {
-						foreach ($offer->Dates->Date as $date) {
-							$dateFrom = $date->DateFrom . ($date->TimeFrom ? "T" . $date->TimeFrom : "");
-							$dateTo = null;
-							if ($date->DateTo) {
-								$dateTo = $date->DateTo . ($date->TimeTo ? "T" . $date->TimeTo : "");
-							}
-
-							$fields = [
-								'offer_id' => $offerId,
-								'date_from' => empty($dateFrom) ? null : Date::normalizeDateTime($dateFrom),
-								'date_to' => empty($dateTo) ? null : Date::normalizeDateTime($dateTo),
-							];
-
-							$this->sdk->db->insert('offer_date', $fields);
-						}
-					}
-
-					// TargetGroups
-					$this->sdk->db->delete('target_group_link', ['offer_id' => $offerId]);
-					if ($offer->TargetGroups) {
-						foreach ($offer->TargetGroups->TargetGroup as $targetGroup) {
-							$targetGroupId = $targetGroup->attributes()->identifier;
-							$this->sdk->db->insert('target_group_link', ['offer_id' => $offerId, 'target_group_id' => $targetGroupId]);
-						}
-					}
-
-					// Fields of activity
-					$this->sdk->db->delete('field_of_activity_link', ['offer_id' => $offerId]);
-					if (! empty($offer->FieldsOfActivity->FieldOfActivity)) {
-						foreach ($offer->FieldsOfActivity->FieldOfActivity as $fieldOfActivity) {
-							$fieldOfActivityId = $fieldOfActivity->attributes()->identifier;
-							$this->sdk->db->insert('field_of_activity_link', ['offer_id' => $offerId, 'field_of_activity_id' => $fieldOfActivityId]);
-						}
-					}
-
-					// Images
-					$this->sdk->db->delete('image', ['offer_id' => $offerId]);
-					if ($offer->Images) {
-						foreach ($offer->Images->Image as $image) {
-							$fields = [];
-
-							$fields['offer_id'] = $offerId;
-							$fields['small'] = (string)$image->Small;
-							$fields['medium'] = (string)$image->Medium;
-							$fields['large'] = (string)$image->Large;
-							$fields['original'] = (string)$image->Original;
-							$fields['copyright'] = (string)$image->Copyright;
-
-							$this->sdk->db->insert('image', $fields);
-						}
-					}
-
-					// Documents
-					$this->sdk->db->delete('document', ['offer_id' => $offerId]);
-					if ($offer->Documents) {
-						foreach ($offer->Documents->Document as $document) {
-							$fields = [];
-
-							$fields['offer_id'] = $offerId;
-							$fields['language'] = (string)$document->attributes()->language;
-							$fields['title'] = (string)$document->Title;
-							$fields['url'] = (string)$document->URL;
-
-							$this->sdk->db->insert('document', $fields);
-						}
-					}
-
-					// Documents intern
-					$this->sdk->db->delete('document_intern', ['offer_id' => $offerId]);
-					if (! empty($offer->InternalInformations->DocumentsIntern->Document)) {
-						foreach ($offer->InternalInformations->DocumentsIntern->Document as $document) {
-							$fields = [];
-
-							$fields['offer_id'] = $offerId;
-							$fields['language'] = (string)$document->attributes()->language;
-							$fields['title'] = (string)$document->Title;
-							$fields['url'] = (string)$document->URL;
-
-							$this->sdk->db->insert('document_intern', $fields);
-						}
-					}
-
-					// Hyperlinks
-					$this->sdk->db->delete('hyperlink', ['offer_id' => $offerId]);
-					if ($offer->Hyperlinks) {
-						foreach ($offer->Hyperlinks->Hyperlink as $hyperlink) {
-							$fields = [];
-
-							$fields['offer_id'] = $offerId;
-							$fields['language'] = (string)$hyperlink->attributes()->language;
-							$fields['title'] = (string)$hyperlink->Title;
-							$fields['url'] = (string)$hyperlink->URL;
-
-							$this->sdk->db->insert('hyperlink', $fields);
-						}
-					}
-
-					// Hyperlinks intern
-					$this->sdk->db->delete('hyperlink_intern', ['offer_id' => $offerId]);
-					if ($offer->InternalInformations->HyperlinksIntern) {
-						foreach ($offer->InternalInformations->HyperlinksIntern->Hyperlink as $hyperlink) {
-							$fields = [];
-
-							$fields['offer_id'] = $offerId;
-							$fields['language'] = (string)$hyperlink->attributes()->language;
-							$fields['title'] = (string)$hyperlink->Title;
-							$fields['url'] = (string)$hyperlink->URL;
-
-							$this->sdk->db->insert('hyperlink_intern', $fields);
-						}
-					}
-
-					// Accessibilities
-					$this->sdk->db->delete('accessibility', ['offer_id' => $offerId]);
-					if ($offer->Accessibilities) {
-
-						// Import main accessiblity data
-						$accessibilityId = (string)$offer->Accessibilities->attributes()->identifier;
-						$gintoId = (string)$offer->Accessibilities->attributes()->gintoId;
-						$gintoIcon = (string)$offer->Accessibilities->attributes()->gintoIcon;
-						$gintoLink = (string)$offer->Accessibilities->attributes()->gintoLink;
-						$this->sdk->db->insert('accessibility', [
-							'accessibility_id' => $accessibilityId,
-							'offer_id' => $offerId,
-							'ginto_id' => $gintoId,
-							'ginto_icon' => $gintoIcon,
-							'ginto_link' => $gintoLink,
-						]);
-
-						// Import ratings
-						$this->sdk->db->delete('accessibility_rating', ['accessibility_id' => $accessibilityId]);
-						if ($offer->Accessibilities->Accessibility) {
-							foreach ($offer->Accessibilities->Accessibility as $accessibility) {
-
-								// Get rating ID
-								$ratingId = (string)$accessibility->attributes()->identifier;
-
-								// Insert or update rating
-								$rating = [
-									'accessibility_rating_id' => $ratingId,
-									'accessibility_id' => $accessibilityId,
-								];
-								foreach ($accessibility->Name as $name) {
-									$language = (string)$name->attributes()->language;
-									$rating['description_' . $language] = (string)$name;
-								}
-								$rating['icon_url'] = (string)$accessibility->RatingIcon;
-								$this->insertOrUpdate('accessibility_rating', $rating, ['accessibility_rating_id' => $ratingId]);
-							}
-						}
-					}
-
-					// Municipalities
-					$this->sdk->db->delete('offer_municipality_link', ['offer_id' => $offerId]);
-					if (! empty($offer->Municipalities)) {
-						foreach ($offer->Municipalities->Municipality as $municipality) {
-
-							// Get municipality  data
-							$municipalityId = intval($municipality->attributes()->identifier);
-							$municipalityName = (string)$municipality;
-
-							// Build municipality
-							$municipalityData = [
-								'municipality_id' => $municipalityId,
-								'park_id' => (int)$offer->ParkId,
-								'municipality' => $municipalityName,
-							];
-							$this->insertOrUpdate('municipality', $municipalityData, ['municipality_id' => $municipalityId, 'park_id' => $municipalityData['park_id']]);
-
-							// Create municipality link
-							$this->sdk->db->insert('offer_municipality_link', ['offer_id' => $offerId, 'municipality_id' => $municipalityId]);
-						}
-					}
-
-					// Get root category id
-					$rootCategoryId = $this->sdk->model->getRootCategory(intval($offer->Categories->Category[0]->attributes()->identifier));
-
-					// Subscription
-					if (($rootCategoryId == Category::EVENT) || ($rootCategoryId == Category::BOOKING)) {
-						$fields = [];
-
-						$fields['subscription_mandatory'] = (int)$offer->Subscription->SubscriptionMandatory;
-						$fields['online_subscription_enabled'] = (int)$offer->Subscription->OnlineSubscriptionEnabled;
-						$fields['subscription_contact'] = $this->formatContactAddress($offer->Subscription->SubscriptionContact);
-						$fields['subscription_link'] = (string)$offer->Subscription->SubscriptionLink;
-						$this->insertOrUpdate('subscription', $fields, ['offer_id' => $offerId]);
-
-						// Subscription i18n
-						if (isset($offer->Subscription->Details)) {
-							foreach ($offer->Subscription->Details as $detail) {
-								$subscriptionDetail = [];
-								$subscriptionDetail['offer_id'] = $offerId;
-								$subscriptionDetail['language'] = (string)$detail->attributes()->language;
-								$subscriptionDetailWhere = $subscriptionDetail;
-								$subscriptionDetail['subscription_details'] = (string)$detail;
-								$this->insertOrUpdate('subscription_i18n', $subscriptionDetail, $subscriptionDetailWhere);
-							}
-						} else {
-							$this->sdk->db->delete('subscription_i18n', ['offer_id' => $offerId]);
-						}
-					}
-
-					$fields = [];
-
-					// Events
-					if ($rootCategoryId == Category::EVENT) {
-						$fields['is_park_event'] = (int)$offer->ParkEvent;
-						$fields['is_park_partner_event'] = (int)$offer->ParkPartnerEvent;
-						$fields['public_transport_stop'] = (string)$offer->PublicTransportStop;
-						$fields['kind_of_event'] = (string)$offer->Kind;
-
-						$this->insertOrUpdate('event', $fields, ['offer_id' => $offerId]);
-					}
-
-					// Products
-					else if ($rootCategoryId == Category::PRODUCT) {
-						$fields['public_transport_stop'] = (string)$offer->PublicTransportStop;
-						$fields['number_of_rooms'] = (int)$offer->NumberOfRooms;
-						$fields['has_conference_room'] = (int)$offer->HasConferenceRoom;
-						$fields['has_playground'] = (int)$offer->HasPlayground;
-						$fields['has_picnic_place'] = (int)$offer->HasPicnicPlace;
-						$fields['has_fireplace'] = (int)$offer->HasFireplace;
-						$fields['has_washrooms'] = (int)$offer->HasWashrooms;
-
-						// Season months
-						$fields['season_months'] = '';
-						if (! empty($offer->SeasonMonths)) {
-							$months = [];
-							foreach ($offer->SeasonMonths->Month as $month) {
-								$months[] = (int)$month;
-							}
-							$fields['season_months'] = implode(',', $months);
-						}
-
-						// Online shop
-						if ($offer->OnlineShop) {
-
-							// Online shop enabled
-							$fields['online_shop_enabled'] = 1;
-
-							// Online shop price
-							$fields['online_shop_price'] = (float)$offer->OnlineShop->Price;
-
-						}
-
-						$this->insertOrUpdate('product', $fields, ['offer_id' => $offerId]);
-
-						// Suppliers
-						$this->sdk->db->delete('supplier', ['offer_id' => $offerId]);
-						if ($offer->Suppliers) {
-							foreach ($offer->Suppliers->Supplier as $supplier) {
-								$this->sdk->db->insert('supplier', ['offer_id' => $offerId, 'contact' => $this->formatContactAddress($supplier), 'is_park_partner' => (int)$supplier->ParkPartner]);
-							}
-						}
-
-						// Online shop: i18n
-						if ($offer->OnlineShop) {
-
-							// PaymentTerms
-							if (isset($offer->OnlineShop->PaymentTerms)) {
-								foreach ($offer->OnlineShop->PaymentTerms as $paymentTerm) {
-									$offerI18n = [];
-									$offerI18n['offer_id'] = $offerId;
-									$offerI18n['language'] = (string)$paymentTerm->attributes()->language;
-									$offerI18nWhere = $offerI18n;
-									$offerI18n['online_shop_payment_terms'] = (string)$paymentTerm;
-									$this->insertOrUpdate('offer_i18n', $offerI18n, $offerI18nWhere);
-								}
-							}
-
-							// DeliveryConditions
-							if (isset($offer->OnlineShop->DeliveryConditions)) {
-								foreach ($offer->OnlineShop->DeliveryConditions as $deliveryCondition) {
-									$offerI18n = [];
-									$offerI18n['offer_id'] = $offerId;
-									$offerI18n['language'] = (string)$deliveryCondition->attributes()->language;
-									$offerI18nWhere = $offerI18n;
-									$offerI18n['online_shop_delivery_conditions'] = (string)$deliveryCondition;
-									$this->insertOrUpdate('offer_i18n', $offerI18n, $offerI18nWhere);
-								}
-							}
-
-							// Online shop: Article
-							$this->sdk->db->delete('product_article', ['offer_id' => $offerId]);
-							if ($offer->OnlineShop->Articles->Article) {
-								foreach ($offer->OnlineShop->Articles->Article as $article) {
-
-									// Set attributes
-									$articleId = $article->attributes()->identifier;
-									$isFood = ($article->attributes()->is_food == 'true') ? 1 : 0;
-
-									// Insert article
-									$this->sdk->db->insert('product_article', [
-										'product_article_id' => $articleId,
-										'offer_id' => $offerId,
-										'supplier_contact' => $this->formatContactAddress($article->Supplier),
-										'is_food' => (int)$isFood,
-									]);
-
-									// Article i18n: Title
-									if (isset($article->ArticleTitle)) {
-										foreach ($article->ArticleTitle as $title) {
-											$articleI18n = [];
-											$articleI18n['product_article_id'] = $articleId;
-											$articleI18n['language'] = (string)$title->attributes()->language;
-											$articleI18nWhere = $articleI18n;
-											$articleI18n['article_title'] = (string)$title;
-											$this->insertOrUpdate('product_article_i18n', $articleI18n, $articleI18nWhere);
-										}
-									}
-
-									// Article i18n: Description
-									if (isset($article->ArticleDescription)) {
-										foreach ($article->ArticleDescription as $description) {
-											$articleI18n = [];
-											$articleI18n['product_article_id'] = $articleId;
-											$articleI18n['language'] = (string)$description->attributes()->language;
-											$articleI18nWhere = $articleI18n;
-											$articleI18n['article_description'] = (string)$description;
-											$this->insertOrUpdate('product_article_i18n', $articleI18n, $articleI18nWhere);
-										}
-									}
-
-									// Article i18n: Ingredients
-									if (isset($article->ArticleIngredients)) {
-										foreach ($article->ArticleIngredients as $ingredients) {
-											$articleI18n = [];
-											$articleI18n['product_article_id'] = $articleId;
-											$articleI18n['language'] = (string)$ingredients->attributes()->language;
-											$articleI18nWhere = $articleI18n;
-											$articleI18n['article_ingredients'] = (string)$ingredients;
-											$this->insertOrUpdate('product_article_i18n', $articleI18n, $articleI18nWhere);
-										}
-									}
-
-									// Article i18n: Allergens
-									if (isset($article->ArticleAllergens)) {
-										foreach ($article->ArticleAllergens as $allergens) {
-											$articleI18n = [];
-											$articleI18n['product_article_id'] = $articleId;
-											$articleI18n['language'] = (string)$allergens->attributes()->language;
-											$articleI18nWhere = $articleI18n;
-											$articleI18n['article_allergens'] = (string)$allergens;
-											$this->insertOrUpdate('product_article_i18n', $articleI18n, $articleI18nWhere);
-										}
-									}
-
-									// Article i18n: NutritionalValues
-									if (isset($article->ArticleNutritionalValues)) {
-										foreach ($article->ArticleNutritionalValues as $nutritionalValues) {
-											$articleI18n = [];
-											$articleI18n['product_article_id'] = $articleId;
-											$articleI18n['language'] = (string)$nutritionalValues->attributes()->language;
-											$articleI18nWhere = $articleI18n;
-											$articleI18n['article_nutritional_values'] = (string)$nutritionalValues;
-											$this->insertOrUpdate('product_article_i18n', $articleI18n, $articleI18nWhere);
-										}
-									}
-
-									// Article i18n: IdentityLabel
-									if (isset($article->ArticleIdentityLabel)) {
-										foreach ($article->ArticleIdentityLabel as $identityLabel) {
-											$articleI18n = [];
-											$articleI18n['product_article_id'] = $articleId;
-											$articleI18n['language'] = (string)$identityLabel->attributes()->language;
-											$articleI18nWhere = $articleI18n;
-											$articleI18n['article_identity_label'] = (string)$identityLabel;
-											$this->insertOrUpdate('product_article_i18n', $articleI18n, $articleI18nWhere);
-										}
-									}
-
-									// Article i18n: QuantityIndication
-									if (isset($article->ArticleQuantityIndication)) {
-										foreach ($article->ArticleQuantityIndication as $quantityIndication) {
-											$articleI18n = [];
-											$articleI18n['product_article_id'] = $articleId;
-											$articleI18n['language'] = (string)$quantityIndication->attributes()->language;
-											$articleI18nWhere = $articleI18n;
-											$articleI18n['article_quantity_indication'] = (string)$quantityIndication;
-											$this->insertOrUpdate('product_article_i18n', $articleI18n, $articleI18nWhere);
-										}
-									}
-
-									// Import article labels
-									$this->sdk->db->delete('product_article_label', ['product_article_id' => $articleId]);
-									if (isset($article->ArticleLabels->ArticleLabel)) {
-
-										// Iterate all article labels
-										foreach ($article->ArticleLabels->ArticleLabel as $label) {
-
-											// Set label id
-											$labelId = $label->attributes()->identifier;
-
-											// Iterate all labels
-											foreach ($label->Label as $singleLabel) {
-
-												// Insert article label
-												$this->sdk->db->insert('product_article_label', [
-													'product_article_id' => $articleId,
-													'label_id' => $labelId,
-													'language' => $singleLabel->attributes()->language,
-													'label_title' => (string)$singleLabel,
-													'label_url' => $singleLabel->attributes()->url,
-													'label_icon' => $singleLabel->attributes()->icon,
-												]);
-											}
-										}
-									}
-								}
-							}
-						}
-					}
-
-					// Bookings
-					else if ($rootCategoryId == Category::BOOKING) {
-						$fields['is_park_partner'] = (int)$offer->IsParkPartner;
-						$fields['min_group_subscriber'] = (int)$offer->MinGroupSubscribers;
-						$fields['max_group_subscriber'] = (int)$offer->MaxGroupSubscribers;
-						$fields['min_individual_subscriber'] = (int)$offer->MinIndividualSubscribers;
-						$fields['max_individual_subscriber'] = (int)$offer->MaxIndividualSubscribers;
-						$fields['public_transport_stop'] = (string)$offer->PublicTransportStop;
-
-						// Season months
-						$fields['season_months'] = '';
-						if (! empty($offer->SeasonMonths)) {
-							$months = [];
-							foreach ($offer->SeasonMonths->Month as $month) {
-								$months[] = (int)$month;
-							}
-							$fields['season_months'] = implode(',', $months);
-						}
-
-						$this->insertOrUpdate('booking', $fields, ['offer_id' => $offerId]);
-
-						// Accommodations
-						$this->sdk->db->delete('accommodation', ['offer_id' => $offerId]);
-						if ($offer->Accommodations) {
-							foreach ($offer->Accommodations->Accommodation as $accommodation) {
-								$this->sdk->db->insert('accommodation', ['offer_id' => $offerId, 'contact' => $this->formatContactAddress($accommodation), 'is_park_partner' => (int)$accommodation->ParkPartner]);
-							}
-						}
-					}
-
-					// Activities
-					else if ($rootCategoryId == Category::ACTIVITY) {
-						$fields['start_place_info'] = (string)$offer->StartPlaceInfo;
-						$fields['start_place_altitude'] = (int)$offer->StartPlaceAltitude;
-						$fields['goal_place_info'] = (string)$offer->GoalPlaceInfo;
-						$fields['goal_place_altitude'] = (int)$offer->GoalPlaceAltitude;
-						$fields['route_length'] = (float)$offer->RouteLength;
-						$fields['untarred_route_length'] = (float)$offer->UntarredRouteLength;
-						$fields['public_transport_start'] = (string)$offer->PublicTransportStart;
-						$fields['public_transport_stop'] = (string)$offer->PublicTransportStop;
-						$fields['altitude_differential'] = (int)$offer->AltitudeDifferential;
-						$fields['altitude_ascent'] = (int)$offer->AltitudeAscent;
-						$fields['altitude_descent'] = (int)$offer->AltitudeDescent;
-						$fields['time_required'] = (string)$offer->TimeRequired;
-						$fields['time_required_minutes'] = (int)$offer->TimeRequiredMinutes;
-						$fields['level_technics'] = $this->mappings['levels'][(string)$offer->LevelTechnics];
-						$fields['level_condition'] = $this->mappings['levels'][(string)$offer->LevelCondition];
-						$fields['has_playground'] = (int)$offer->HasPlayground;
-						$fields['has_picnic_place'] = (int)$offer->HasPicnicPlace;
-						$fields['has_fireplace'] = (int)$offer->HasFireplace;
-						$fields['has_washrooms'] = (int)$offer->HasWashrooms;
-
-						// Route condition ID and color
-						if (! empty($offer->RouteConditions)) {
-							$fields['route_condition_id'] = $lang = intval($offer->RouteConditions->attributes()->identifier);
-							$fields['route_condition_color'] = $lang = (string)$offer->RouteConditions->attributes()->color;
-						}
-
-						// Season months
-						$fields['season_months'] = '';
-						if (! empty($offer->SeasonMonths)) {
-							$months = [];
-							foreach ($offer->SeasonMonths->Month as $month) {
-								$months[] = (int)$month;
-							}
-							$fields['season_months'] = implode(',', $months);
-						}
-
-						// POI
-						$fields['poi'] = null;
-						if (! empty($offer->POI->OfferId)) {
-							foreach ($offer->POI->OfferId as $poi) {
-								$fields['poi'][] = $poi;
-							}
-							$fields['poi'] = implode(',', $fields['poi']) . ',';
-						}
-
-						$this->insertOrUpdate('activity', $fields, ['offer_id' => $offerId]);
-
-					}
-
-					// Projects and research
-					else if (in_array($rootCategoryId, [Category::PROJECT, Category::RESEARCH])) {
-						$fields['duration_from'] = (int)$offer->DurationFrom;
-						$fields['duration_from_month'] = (int)$offer->DurationFromMonth;
-						$fields['duration_to'] = (int)$offer->DurationTo;
-						$fields['duration_to_month'] = (int)$offer->DurationToMonth;
-						$fields['status'] = intval($offer->Status->attributes()->identifier);
-
-						// POI
-						$fields['poi'] = null;
-						if (isset($offer->POI) && ! empty($offer->POI->OfferId)) {
-							foreach ($offer->POI->OfferId as $poi) {
-								$fields['poi'][] = $poi;
-							}
-							$fields['poi'] = implode(',', $fields['poi']);
-						}
-
-						$this->insertOrUpdate('project', $fields, ['offer_id' => $offerId]);
-					}
-
-					// Check off this offer
-					$offersChecklist[$offerId] = true;
-					$chunkImportedIds[] = $offerId;
-					$ctrImported++;
 
 				}
 
-				$this->sdk->logger->info(
-					"\tChunk " . $chunkIndex . ": imported " . count($chunkImportedIds)
-					. " offers (ids: " . implode(',', $chunkImportedIds) . ")"
-				);
+				// Insert or update i18n data for offer
+				foreach ($i18n as $language => $data) {
+					if (! empty($data)) {
+						$this->insertOrUpdate('offer_i18n', $data, ['offer_id' => $offerId, 'language' => $language]);
+					}
+				}
 
-				// Persist this chunk: Keeps finished work if the import aborts mid-run.
-				$this->sdk->db->commit();
-				$this->sdk->db->begin();
+				// Dates
+				$this->sdk->db->delete('offer_date', ['offer_id' => $offerId]);
+				if (! empty($offer->Dates)) {
+					foreach ($offer->Dates->Date as $date) {
+						$dateFrom = $date->DateFrom . ($date->TimeFrom ? "T" . $date->TimeFrom : "");
+						$dateTo = null;
+						if ($date->DateTo) {
+							$dateTo = $date->DateTo . ($date->TimeTo ? "T" . $date->TimeTo : "");
+						}
+
+						$fields = [
+							'offer_id' => $offerId,
+							'date_from' => empty($dateFrom) ? null : Date::normalizeDateTime($dateFrom),
+							'date_to' => empty($dateTo) ? null : Date::normalizeDateTime($dateTo),
+						];
+
+						$this->sdk->db->insert('offer_date', $fields);
+					}
+				}
+
+				// TargetGroups
+				$this->sdk->db->delete('target_group_link', ['offer_id' => $offerId]);
+				if ($offer->TargetGroups) {
+					foreach ($offer->TargetGroups->TargetGroup as $targetGroup) {
+						$targetGroupId = $targetGroup->attributes()->identifier;
+						$this->sdk->db->insert('target_group_link', ['offer_id' => $offerId, 'target_group_id' => $targetGroupId]);
+					}
+				}
+
+				// Fields of activity
+				$this->sdk->db->delete('field_of_activity_link', ['offer_id' => $offerId]);
+				if (! empty($offer->FieldsOfActivity->FieldOfActivity)) {
+					foreach ($offer->FieldsOfActivity->FieldOfActivity as $fieldOfActivity) {
+						$fieldOfActivityId = $fieldOfActivity->attributes()->identifier;
+						$this->sdk->db->insert('field_of_activity_link', ['offer_id' => $offerId, 'field_of_activity_id' => $fieldOfActivityId]);
+					}
+				}
+
+				// Images
+				$this->sdk->db->delete('image', ['offer_id' => $offerId]);
+				if ($offer->Images) {
+					foreach ($offer->Images->Image as $image) {
+						$fields = [];
+
+						$fields['offer_id'] = $offerId;
+						$fields['small'] = (string)$image->Small;
+						$fields['medium'] = (string)$image->Medium;
+						$fields['large'] = (string)$image->Large;
+						$fields['original'] = (string)$image->Original;
+						$fields['copyright'] = (string)$image->Copyright;
+
+						$this->sdk->db->insert('image', $fields);
+					}
+				}
+
+				// Documents
+				$this->sdk->db->delete('document', ['offer_id' => $offerId]);
+				if ($offer->Documents) {
+					foreach ($offer->Documents->Document as $document) {
+						$fields = [];
+
+						$fields['offer_id'] = $offerId;
+						$fields['language'] = (string)$document->attributes()->language;
+						$fields['title'] = (string)$document->Title;
+						$fields['url'] = (string)$document->URL;
+
+						$this->sdk->db->insert('document', $fields);
+					}
+				}
+
+				// Documents intern
+				$this->sdk->db->delete('document_intern', ['offer_id' => $offerId]);
+				if (! empty($offer->InternalInformations->DocumentsIntern->Document)) {
+					foreach ($offer->InternalInformations->DocumentsIntern->Document as $document) {
+						$fields = [];
+
+						$fields['offer_id'] = $offerId;
+						$fields['language'] = (string)$document->attributes()->language;
+						$fields['title'] = (string)$document->Title;
+						$fields['url'] = (string)$document->URL;
+
+						$this->sdk->db->insert('document_intern', $fields);
+					}
+				}
+
+				// Hyperlinks
+				$this->sdk->db->delete('hyperlink', ['offer_id' => $offerId]);
+				if ($offer->Hyperlinks) {
+					foreach ($offer->Hyperlinks->Hyperlink as $hyperlink) {
+						$fields = [];
+
+						$fields['offer_id'] = $offerId;
+						$fields['language'] = (string)$hyperlink->attributes()->language;
+						$fields['title'] = (string)$hyperlink->Title;
+						$fields['url'] = (string)$hyperlink->URL;
+
+						$this->sdk->db->insert('hyperlink', $fields);
+					}
+				}
+
+				// Hyperlinks intern
+				$this->sdk->db->delete('hyperlink_intern', ['offer_id' => $offerId]);
+				if ($offer->InternalInformations->HyperlinksIntern) {
+					foreach ($offer->InternalInformations->HyperlinksIntern->Hyperlink as $hyperlink) {
+						$fields = [];
+
+						$fields['offer_id'] = $offerId;
+						$fields['language'] = (string)$hyperlink->attributes()->language;
+						$fields['title'] = (string)$hyperlink->Title;
+						$fields['url'] = (string)$hyperlink->URL;
+
+						$this->sdk->db->insert('hyperlink_intern', $fields);
+					}
+				}
+
+				// Accessibilities
+				$this->sdk->db->delete('accessibility', ['offer_id' => $offerId]);
+				if ($offer->Accessibilities) {
+
+					// Import main accessiblity data
+					$accessibilityId = (string)$offer->Accessibilities->attributes()->identifier;
+					$gintoId = (string)$offer->Accessibilities->attributes()->gintoId;
+					$gintoIcon = (string)$offer->Accessibilities->attributes()->gintoIcon;
+					$gintoLink = (string)$offer->Accessibilities->attributes()->gintoLink;
+					$this->sdk->db->insert('accessibility', [
+						'accessibility_id' => $accessibilityId,
+						'offer_id' => $offerId,
+						'ginto_id' => $gintoId,
+						'ginto_icon' => $gintoIcon,
+						'ginto_link' => $gintoLink,
+					]);
+
+					// Import ratings
+					$this->sdk->db->delete('accessibility_rating', ['accessibility_id' => $accessibilityId]);
+					if ($offer->Accessibilities->Accessibility) {
+						foreach ($offer->Accessibilities->Accessibility as $accessibility) {
+
+							// Get rating ID
+							$ratingId = (string)$accessibility->attributes()->identifier;
+
+							// Insert or update rating
+							$rating = [
+								'accessibility_rating_id' => $ratingId,
+								'accessibility_id' => $accessibilityId,
+							];
+							foreach ($accessibility->Name as $name) {
+								$language = (string)$name->attributes()->language;
+								$rating['description_' . $language] = (string)$name;
+							}
+							$rating['icon_url'] = (string)$accessibility->RatingIcon;
+							$this->insertOrUpdate('accessibility_rating', $rating, ['accessibility_rating_id' => $ratingId]);
+						}
+					}
+				}
+
+				// Municipalities
+				$this->sdk->db->delete('offer_municipality_link', ['offer_id' => $offerId]);
+				if (! empty($offer->Municipalities)) {
+					foreach ($offer->Municipalities->Municipality as $municipality) {
+
+						// Get municipality  data
+						$municipalityId = intval($municipality->attributes()->identifier);
+						$municipalityName = (string)$municipality;
+
+						// Build municipality
+						$municipalityData = [
+							'municipality_id' => $municipalityId,
+							'park_id' => (int)$offer->ParkId,
+							'municipality' => $municipalityName,
+						];
+						$this->insertOrUpdate('municipality', $municipalityData, ['municipality_id' => $municipalityId, 'park_id' => $municipalityData['park_id']]);
+
+						// Create municipality link
+						$this->sdk->db->insert('offer_municipality_link', ['offer_id' => $offerId, 'municipality_id' => $municipalityId]);
+					}
+				}
+
+				// Get root category id
+				$rootCategoryId = $this->sdk->model->getRootCategory(intval($offer->Categories->Category[0]->attributes()->identifier));
+
+				// Subscription
+				if (($rootCategoryId == Category::EVENT) || ($rootCategoryId == Category::BOOKING)) {
+					$fields = [];
+
+					$fields['subscription_mandatory'] = (int)$offer->Subscription->SubscriptionMandatory;
+					$fields['online_subscription_enabled'] = (int)$offer->Subscription->OnlineSubscriptionEnabled;
+					$fields['subscription_contact'] = $this->formatContactAddress($offer->Subscription->SubscriptionContact);
+					$fields['subscription_link'] = (string)$offer->Subscription->SubscriptionLink;
+					$this->insertOrUpdate('subscription', $fields, ['offer_id' => $offerId]);
+
+					// Subscription i18n
+					if (isset($offer->Subscription->Details)) {
+						foreach ($offer->Subscription->Details as $detail) {
+							$subscriptionDetail = [];
+							$subscriptionDetail['offer_id'] = $offerId;
+							$subscriptionDetail['language'] = (string)$detail->attributes()->language;
+							$subscriptionDetailWhere = $subscriptionDetail;
+							$subscriptionDetail['subscription_details'] = (string)$detail;
+							$this->insertOrUpdate('subscription_i18n', $subscriptionDetail, $subscriptionDetailWhere);
+						}
+					} else {
+						$this->sdk->db->delete('subscription_i18n', ['offer_id' => $offerId]);
+					}
+				}
+
+				$fields = [];
+
+				// Events
+				if ($rootCategoryId == Category::EVENT) {
+					$fields['is_park_event'] = (int)$offer->ParkEvent;
+					$fields['is_park_partner_event'] = (int)$offer->ParkPartnerEvent;
+					$fields['public_transport_stop'] = (string)$offer->PublicTransportStop;
+					$fields['kind_of_event'] = (string)$offer->Kind;
+
+					$this->insertOrUpdate('event', $fields, ['offer_id' => $offerId]);
+				}
+
+				// Products
+				else if ($rootCategoryId == Category::PRODUCT) {
+					$fields['public_transport_stop'] = (string)$offer->PublicTransportStop;
+					$fields['number_of_rooms'] = (int)$offer->NumberOfRooms;
+					$fields['has_conference_room'] = (int)$offer->HasConferenceRoom;
+					$fields['has_playground'] = (int)$offer->HasPlayground;
+					$fields['has_picnic_place'] = (int)$offer->HasPicnicPlace;
+					$fields['has_fireplace'] = (int)$offer->HasFireplace;
+					$fields['has_washrooms'] = (int)$offer->HasWashrooms;
+
+					// Season months
+					$fields['season_months'] = '';
+					if (! empty($offer->SeasonMonths)) {
+						$months = [];
+						foreach ($offer->SeasonMonths->Month as $month) {
+							$months[] = (int)$month;
+						}
+						$fields['season_months'] = implode(',', $months);
+					}
+
+					// Online shop
+					if ($offer->OnlineShop) {
+
+						// Online shop enabled
+						$fields['online_shop_enabled'] = 1;
+
+						// Online shop price
+						$fields['online_shop_price'] = (float)$offer->OnlineShop->Price;
+
+					}
+
+					$this->insertOrUpdate('product', $fields, ['offer_id' => $offerId]);
+
+					// Suppliers
+					$this->sdk->db->delete('supplier', ['offer_id' => $offerId]);
+					if ($offer->Suppliers) {
+						foreach ($offer->Suppliers->Supplier as $supplier) {
+							$this->sdk->db->insert('supplier', ['offer_id' => $offerId, 'contact' => $this->formatContactAddress($supplier), 'is_park_partner' => (int)$supplier->ParkPartner]);
+						}
+					}
+
+					// Online shop: i18n
+					if ($offer->OnlineShop) {
+
+						// PaymentTerms
+						if (isset($offer->OnlineShop->PaymentTerms)) {
+							foreach ($offer->OnlineShop->PaymentTerms as $paymentTerm) {
+								$offerI18n = [];
+								$offerI18n['offer_id'] = $offerId;
+								$offerI18n['language'] = (string)$paymentTerm->attributes()->language;
+								$offerI18nWhere = $offerI18n;
+								$offerI18n['online_shop_payment_terms'] = (string)$paymentTerm;
+								$this->insertOrUpdate('offer_i18n', $offerI18n, $offerI18nWhere);
+							}
+						}
+
+						// DeliveryConditions
+						if (isset($offer->OnlineShop->DeliveryConditions)) {
+							foreach ($offer->OnlineShop->DeliveryConditions as $deliveryCondition) {
+								$offerI18n = [];
+								$offerI18n['offer_id'] = $offerId;
+								$offerI18n['language'] = (string)$deliveryCondition->attributes()->language;
+								$offerI18nWhere = $offerI18n;
+								$offerI18n['online_shop_delivery_conditions'] = (string)$deliveryCondition;
+								$this->insertOrUpdate('offer_i18n', $offerI18n, $offerI18nWhere);
+							}
+						}
+
+						// Online shop: Article
+						$this->sdk->db->delete('product_article', ['offer_id' => $offerId]);
+						if ($offer->OnlineShop->Articles->Article) {
+							foreach ($offer->OnlineShop->Articles->Article as $article) {
+
+								// Set attributes
+								$articleId = $article->attributes()->identifier;
+								$isFood = ($article->attributes()->is_food == 'true') ? 1 : 0;
+
+								// Insert article
+								$this->sdk->db->insert('product_article', [
+									'product_article_id' => $articleId,
+									'offer_id' => $offerId,
+									'supplier_contact' => $this->formatContactAddress($article->Supplier),
+									'is_food' => (int)$isFood,
+								]);
+
+								// Article i18n: Title
+								if (isset($article->ArticleTitle)) {
+									foreach ($article->ArticleTitle as $title) {
+										$articleI18n = [];
+										$articleI18n['product_article_id'] = $articleId;
+										$articleI18n['language'] = (string)$title->attributes()->language;
+										$articleI18nWhere = $articleI18n;
+										$articleI18n['article_title'] = (string)$title;
+										$this->insertOrUpdate('product_article_i18n', $articleI18n, $articleI18nWhere);
+									}
+								}
+
+								// Article i18n: Description
+								if (isset($article->ArticleDescription)) {
+									foreach ($article->ArticleDescription as $description) {
+										$articleI18n = [];
+										$articleI18n['product_article_id'] = $articleId;
+										$articleI18n['language'] = (string)$description->attributes()->language;
+										$articleI18nWhere = $articleI18n;
+										$articleI18n['article_description'] = (string)$description;
+										$this->insertOrUpdate('product_article_i18n', $articleI18n, $articleI18nWhere);
+									}
+								}
+
+								// Article i18n: Ingredients
+								if (isset($article->ArticleIngredients)) {
+									foreach ($article->ArticleIngredients as $ingredients) {
+										$articleI18n = [];
+										$articleI18n['product_article_id'] = $articleId;
+										$articleI18n['language'] = (string)$ingredients->attributes()->language;
+										$articleI18nWhere = $articleI18n;
+										$articleI18n['article_ingredients'] = (string)$ingredients;
+										$this->insertOrUpdate('product_article_i18n', $articleI18n, $articleI18nWhere);
+									}
+								}
+
+								// Article i18n: Allergens
+								if (isset($article->ArticleAllergens)) {
+									foreach ($article->ArticleAllergens as $allergens) {
+										$articleI18n = [];
+										$articleI18n['product_article_id'] = $articleId;
+										$articleI18n['language'] = (string)$allergens->attributes()->language;
+										$articleI18nWhere = $articleI18n;
+										$articleI18n['article_allergens'] = (string)$allergens;
+										$this->insertOrUpdate('product_article_i18n', $articleI18n, $articleI18nWhere);
+									}
+								}
+
+								// Article i18n: NutritionalValues
+								if (isset($article->ArticleNutritionalValues)) {
+									foreach ($article->ArticleNutritionalValues as $nutritionalValues) {
+										$articleI18n = [];
+										$articleI18n['product_article_id'] = $articleId;
+										$articleI18n['language'] = (string)$nutritionalValues->attributes()->language;
+										$articleI18nWhere = $articleI18n;
+										$articleI18n['article_nutritional_values'] = (string)$nutritionalValues;
+										$this->insertOrUpdate('product_article_i18n', $articleI18n, $articleI18nWhere);
+									}
+								}
+
+								// Article i18n: IdentityLabel
+								if (isset($article->ArticleIdentityLabel)) {
+									foreach ($article->ArticleIdentityLabel as $identityLabel) {
+										$articleI18n = [];
+										$articleI18n['product_article_id'] = $articleId;
+										$articleI18n['language'] = (string)$identityLabel->attributes()->language;
+										$articleI18nWhere = $articleI18n;
+										$articleI18n['article_identity_label'] = (string)$identityLabel;
+										$this->insertOrUpdate('product_article_i18n', $articleI18n, $articleI18nWhere);
+									}
+								}
+
+								// Article i18n: QuantityIndication
+								if (isset($article->ArticleQuantityIndication)) {
+									foreach ($article->ArticleQuantityIndication as $quantityIndication) {
+										$articleI18n = [];
+										$articleI18n['product_article_id'] = $articleId;
+										$articleI18n['language'] = (string)$quantityIndication->attributes()->language;
+										$articleI18nWhere = $articleI18n;
+										$articleI18n['article_quantity_indication'] = (string)$quantityIndication;
+										$this->insertOrUpdate('product_article_i18n', $articleI18n, $articleI18nWhere);
+									}
+								}
+
+								// Import article labels
+								$this->sdk->db->delete('product_article_label', ['product_article_id' => $articleId]);
+								if (isset($article->ArticleLabels->ArticleLabel)) {
+
+									// Iterate all article labels
+									foreach ($article->ArticleLabels->ArticleLabel as $label) {
+
+										// Set label id
+										$labelId = $label->attributes()->identifier;
+
+										// Iterate all labels
+										foreach ($label->Label as $singleLabel) {
+
+											// Insert article label
+											$this->sdk->db->insert('product_article_label', [
+												'product_article_id' => $articleId,
+												'label_id' => $labelId,
+												'language' => $singleLabel->attributes()->language,
+												'label_title' => (string)$singleLabel,
+												'label_url' => $singleLabel->attributes()->url,
+												'label_icon' => $singleLabel->attributes()->icon,
+											]);
+										}
+									}
+								}
+							}
+						}
+					}
+				}
+
+				// Bookings
+				else if ($rootCategoryId == Category::BOOKING) {
+					$fields['is_park_partner'] = (int)$offer->IsParkPartner;
+					$fields['min_group_subscriber'] = (int)$offer->MinGroupSubscribers;
+					$fields['max_group_subscriber'] = (int)$offer->MaxGroupSubscribers;
+					$fields['min_individual_subscriber'] = (int)$offer->MinIndividualSubscribers;
+					$fields['max_individual_subscriber'] = (int)$offer->MaxIndividualSubscribers;
+					$fields['public_transport_stop'] = (string)$offer->PublicTransportStop;
+
+					// Season months
+					$fields['season_months'] = '';
+					if (! empty($offer->SeasonMonths)) {
+						$months = [];
+						foreach ($offer->SeasonMonths->Month as $month) {
+							$months[] = (int)$month;
+						}
+						$fields['season_months'] = implode(',', $months);
+					}
+
+					$this->insertOrUpdate('booking', $fields, ['offer_id' => $offerId]);
+
+					// Accommodations
+					$this->sdk->db->delete('accommodation', ['offer_id' => $offerId]);
+					if ($offer->Accommodations) {
+						foreach ($offer->Accommodations->Accommodation as $accommodation) {
+							$this->sdk->db->insert('accommodation', ['offer_id' => $offerId, 'contact' => $this->formatContactAddress($accommodation), 'is_park_partner' => (int)$accommodation->ParkPartner]);
+						}
+					}
+				}
+
+				// Activities
+				else if ($rootCategoryId == Category::ACTIVITY) {
+					$fields['start_place_info'] = (string)$offer->StartPlaceInfo;
+					$fields['start_place_altitude'] = (int)$offer->StartPlaceAltitude;
+					$fields['goal_place_info'] = (string)$offer->GoalPlaceInfo;
+					$fields['goal_place_altitude'] = (int)$offer->GoalPlaceAltitude;
+					$fields['route_length'] = (float)$offer->RouteLength;
+					$fields['untarred_route_length'] = (float)$offer->UntarredRouteLength;
+					$fields['public_transport_start'] = (string)$offer->PublicTransportStart;
+					$fields['public_transport_stop'] = (string)$offer->PublicTransportStop;
+					$fields['altitude_differential'] = (int)$offer->AltitudeDifferential;
+					$fields['altitude_ascent'] = (int)$offer->AltitudeAscent;
+					$fields['altitude_descent'] = (int)$offer->AltitudeDescent;
+					$fields['time_required'] = (string)$offer->TimeRequired;
+					$fields['time_required_minutes'] = (int)$offer->TimeRequiredMinutes;
+					$fields['level_technics'] = $this->mappings['levels'][(string)$offer->LevelTechnics];
+					$fields['level_condition'] = $this->mappings['levels'][(string)$offer->LevelCondition];
+					$fields['has_playground'] = (int)$offer->HasPlayground;
+					$fields['has_picnic_place'] = (int)$offer->HasPicnicPlace;
+					$fields['has_fireplace'] = (int)$offer->HasFireplace;
+					$fields['has_washrooms'] = (int)$offer->HasWashrooms;
+
+					// Route condition ID and color
+					if (! empty($offer->RouteConditions)) {
+						$fields['route_condition_id'] = $lang = intval($offer->RouteConditions->attributes()->identifier);
+						$fields['route_condition_color'] = $lang = (string)$offer->RouteConditions->attributes()->color;
+					}
+
+					// Season months
+					$fields['season_months'] = '';
+					if (! empty($offer->SeasonMonths)) {
+						$months = [];
+						foreach ($offer->SeasonMonths->Month as $month) {
+							$months[] = (int)$month;
+						}
+						$fields['season_months'] = implode(',', $months);
+					}
+
+					// POI
+					$fields['poi'] = null;
+					if (! empty($offer->POI->OfferId)) {
+						foreach ($offer->POI->OfferId as $poi) {
+							$fields['poi'][] = $poi;
+						}
+						$fields['poi'] = implode(',', $fields['poi']) . ',';
+					}
+
+					$this->insertOrUpdate('activity', $fields, ['offer_id' => $offerId]);
+
+				}
+
+				// Projects and research
+				else if (in_array($rootCategoryId, [Category::PROJECT, Category::RESEARCH])) {
+					$fields['duration_from'] = (int)$offer->DurationFrom;
+					$fields['duration_from_month'] = (int)$offer->DurationFromMonth;
+					$fields['duration_to'] = (int)$offer->DurationTo;
+					$fields['duration_to_month'] = (int)$offer->DurationToMonth;
+					$fields['status'] = intval($offer->Status->attributes()->identifier);
+
+					// POI
+					$fields['poi'] = null;
+					if (isset($offer->POI) && ! empty($offer->POI->OfferId)) {
+						foreach ($offer->POI->OfferId as $poi) {
+							$fields['poi'][] = $poi;
+						}
+						$fields['poi'] = implode(',', $fields['poi']);
+					}
+
+					$this->insertOrUpdate('project', $fields, ['offer_id' => $offerId]);
+				}
+
+				// Check off this offer
+				$offersChecklist[$offerId] = true;
+				$chunkImportedIds[] = $offerId;
+				$ctrImported++;
+			}
+
+			if ($chunkProcessed > 0) {
+				$this->flushImportChunk($chunkIndex, $chunkImportedIds, $chunkProcessed);
 			}
 
 			$this->sdk->logger->info("Successfully imported " . $ctrImported . " offers.");
@@ -1078,7 +1077,7 @@ class Import
 
 			// Get active offers, only the identifier attribute is read
 			foreach ($this->streamXmlElements($tmpPath, 'Offer') as $reader) {
-				$activeOffers[] = intval($reader->getAttribute('identifier'));
+				$activeOffers[intval($reader->getAttribute('identifier'))] = true;
 			}
 
 			// Skip cleanup on an empty list, otherwise every offer would be deleted
@@ -1097,7 +1096,7 @@ class Import
 			while ($offer = $allOffers->fetchAssoc()) {
 
 				// Delete inactive offer
-				if (! in_array($offer['offer_id'], $activeOffers)) {
+				if (! isset($activeOffers[$offer['offer_id']])) {
 					$this->sdk->db->delete('offer', ['offer_id' => $offer['offer_id']]);
 					$this->sdk->logger->info("\tDeleted inactive offer with ID " . $offer['offer_id']);
 					$ctrDeleted++;
@@ -1326,12 +1325,22 @@ class Import
 	private function streamXmlElements(string $filePath, string $elementName): Generator
 	{
 
-		$reader = XMLReader::open($filePath, null, LIBXML_NONET);
+		$reader = XMLReader::open($filePath, null, LIBXML_NONET | LIBXML_PARSEHUGE);
+		if ($reader === false) {
+			@unlink($filePath);
+
+			return;
+		}
 
 		try {
+			// Advance to the first matching element, then jump sibling-to-sibling to skip child nodes
 			while ($reader->read()) {
 				if ($reader->nodeType === XMLReader::ELEMENT && $reader->name === $elementName) {
-					yield $reader;
+					do {
+						yield $reader;
+					} while ($reader->next($elementName));
+
+					break;
 				}
 			}
 		}
@@ -1344,25 +1353,23 @@ class Import
 
 
 	/**
-	 * Yield offers in chunks, so only one chunk of SimpleXML nodes is held in memory at a time
+	 * Log and commit the current offer import chunk
 	 */
-	private function streamOfferChunks(string $filePath, int $chunkSize): Generator
+	private function flushImportChunk(int &$chunkIndex, array &$chunkImportedIds, int &$chunkProcessed): void
 	{
 
-		$chunk = [];
-		foreach ($this->streamXmlElements($filePath, 'Offer') as $reader) {
-			$chunk[] = simplexml_load_string($reader->readOuterXml(), SimpleXMLElement::class, LIBXML_NONET);
+		$chunkIndex++;
+		$this->sdk->logger->info(
+			"\tChunk " . $chunkIndex . ": imported " . count($chunkImportedIds)
+			. " offers (ids: " . implode(',', $chunkImportedIds) . ")"
+		);
 
-			if (count($chunk) === $chunkSize) {
-				yield $chunk;
-				$chunk = [];
-			}
-		}
+		// Persist this chunk: Keeps finished work if the import aborts mid-run
+		$this->sdk->db->commit();
+		$this->sdk->db->begin();
 
-		// Offers after the last full chunk
-		if (! empty($chunk)) {
-			yield $chunk;
-		}
+		$chunkImportedIds = [];
+		$chunkProcessed = 0;
 	}
 
 

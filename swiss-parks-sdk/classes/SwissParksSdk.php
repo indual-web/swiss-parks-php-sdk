@@ -2274,7 +2274,13 @@ class SwissParksSdk
 		$previous = libxml_use_internal_errors(true);
 		libxml_clear_errors();
 
-		$reader = XMLReader::open($filePath, null, LIBXML_NONET);
+		$reader = XMLReader::open($filePath, null, LIBXML_NONET | LIBXML_PARSEHUGE);
+		if ($reader === false) {
+			libxml_clear_errors();
+			libxml_use_internal_errors($previous);
+
+			return false;
+		}
 
 		// Walking the whole document surfaces every parse error
 		while ($reader->read()) {
