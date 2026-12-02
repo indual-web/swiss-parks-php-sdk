@@ -11,8 +11,8 @@ namespace SwissParks\Sdk;
 
 use Exception;
 use RuntimeException;
-use SimpleXMLElement;
 use stdClass;
+use XMLReader;
 
 
 class SwissParksSdk
@@ -2197,24 +2197,19 @@ class SwissParksSdk
 
 
 	/**
-	 * Load external xml source
+	 * Download external xml source into a temp file
 	 *
-	 * Downloads to a temp file first so curl does not keep a second full copy in memory
-	 * alongside SimpleXML (full exports can exceed the default 128M limit).
+	 * Streams to disk so curl does not keep a second full copy in memory.
+	 * Returns the temp file path, the caller has to delete it.
 	 */
-	public function loadExternalXml(string $url): SimpleXMLElement|false
+	public function downloadExternalXml(string $url): string|false
 	{
 
 		if ($url === '') {
 			return false;
 		}
 
-		// CLI sync of large exports needs a higher ceiling than typical web requests
-		if (PHP_SAPI === 'cli') {
-			@ini_set('memory_limit', '512M');
-		}
-
-		// Stream into a temp file so the full XML is not held in PHP memory twice
+		// Stream into a temp file so the full XML is never held in PHP memory
 		$tmpPath = tempnam(sys_get_temp_dir(), 'parks-xml-');
 		if ($tmpPath === false) {
 			return false;
@@ -2257,10 +2252,41 @@ class SwissParksSdk
 			return false;
 		}
 
-		$xml = simplexml_load_file($tmpPath);
-		@unlink($tmpPath);
+		// Reject broken exports here, so a streaming import never writes half of a truncated file
+		if (! $this->isWellFormedXml($tmpPath)) {
+			$this->logger->info('XML is not well-formed: ' . $url);
+			@unlink($tmpPath);
+			return false;
+		}
 
-		return ($xml !== false) ? $xml : false;
+		return $tmpPath;
+	}
+
+
+
+	/**
+	 * Check well-formedness with a streaming pass, so the export never has to fit into memory
+	 */
+	private function isWellFormedXml(string $filePath): bool
+	{
+
+		// Collect libxml errors instead of printing warnings for broken exports
+		$previous = libxml_use_internal_errors(true);
+		libxml_clear_errors();
+
+		$reader = XMLReader::open($filePath, null, LIBXML_NONET);
+
+		// Walking the whole document surfaces every parse error
+		while ($reader->read()) {
+		}
+
+		$isWellFormed = (libxml_get_last_error() === false);
+		$reader->close();
+
+		libxml_clear_errors();
+		libxml_use_internal_errors($previous);
+
+		return $isWellFormed;
 	}
 
 

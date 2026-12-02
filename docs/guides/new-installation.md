@@ -19,7 +19,7 @@ First-time setup of the SDK on a park website.
 ## Prerequisites
 
 - PHP `>= 8.2` and `<= 8.5`
-- PHP extensions `pdo_sqlite` (SQLite `>= 3.25`), `curl`, `simplexml` and `mbstring`
+- PHP extensions `pdo_sqlite` (SQLite `>= 3.25`), `curl`, `simplexml`, `xmlreader` and `mbstring`
 - Outbound HTTPS to `hub.parks.swiss` (XML/JSON export)
 - Write access for the web server and the cron user to the directories of `db_path` and `log_directory`
 - `api_hash` and `park_id` from `https://hub.parks.swiss/en/settings`

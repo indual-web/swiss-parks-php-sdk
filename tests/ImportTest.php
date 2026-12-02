@@ -293,6 +293,67 @@ final class ImportTest extends TestCase
 
 
 	/**
+	 * Truncated export is rejected before any offer gets deleted by a forced import
+	 */
+	public function testTruncatedExportIsRejected(): void
+	{
+
+		$this->importFixture();
+
+		$xml = file_get_contents(self::FIXTURES . '/offers.xml');
+		file_put_contents($this->tmpDir . '/offers-truncated.xml', substr($xml, 0, intdiv(strlen($xml), 2)));
+
+		$this->assertFalse($this->sdk->import->import('file://' . $this->tmpDir . '/offers-truncated.xml', true));
+		$this->assertTrue($this->sdk->model->offerExists(101));
+		$this->assertTrue($this->sdk->model->offerExists(102));
+	}
+
+
+
+	/**
+	 * Export with more offers than one chunk is imported completely
+	 */
+	public function testImportStreamsMoreOffersThanOneChunk(): void
+	{
+
+		$xml = simplexml_load_file(self::FIXTURES . '/offers.xml');
+		$template = $xml->Offer[0]->asXML();
+
+		$offers = '';
+		for ($id = 1000; $id < 1301; $id++) {
+			$offers .= str_replace('identifier="101"', 'identifier="' . $id . '"', $template);
+		}
+		file_put_contents($this->tmpDir . '/offers-chunked.xml', '<?xml version="1.0" encoding="UTF-8"?><Offers>' . $offers . '</Offers>');
+
+		$this->assertTrue($this->sdk->import->import('file://' . $this->tmpDir . '/offers-chunked.xml', true));
+		$this->assertSame(301, $this->sdk->import->lastImportedOffers);
+		$this->assertTrue($this->sdk->model->offerExists(1000));
+		$this->assertTrue($this->sdk->model->offerExists(1300));
+	}
+
+
+
+	/**
+	 * Clean up removes stored offers that are no longer in the export
+	 */
+	public function testCleanUpRemovesInactiveOffers(): void
+	{
+
+		$this->importFixture();
+
+		$xml = simplexml_load_file(self::FIXTURES . '/offers.xml');
+		unset($xml->Offer[1]);
+		$xml->asXML($this->tmpDir . '/offers-cleanup.xml');
+
+		$this->assertTrue($this->sdk->import->cleanUpOffers('file://' . $this->tmpDir . '/offers-cleanup.xml'));
+		$this->assertSame(1, $this->sdk->import->lastCleanupDeletedOffers);
+		$this->assertTrue($this->sdk->model->offerExists(101));
+		$this->assertFalse($this->sdk->model->offerExists(102));
+	}
+
+
+
+	/**
 	 * Import the offer fixture and refresh the model caches like SwissParksSdk::setup() does
 	 */
 	private function importFixture(): bool

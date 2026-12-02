@@ -66,7 +66,7 @@ Depending on the export configuration, the XML export lists either all levels of
 
 ## Performance
 
-- CLI and HTTP sync disable the time limit and raise `memory_limit` to `512M`. Very large exports may need more.
+- The XML export is streamed with `XMLReader`, so the document is never held in memory as a whole. Memory still grows with the number of offers, because the SDK buffers query results. CLI sync disables the time limit, HTTP sync also raises `memory_limit` to `512M`.
 - Downloads give up after 10 seconds without a connection or 10 minutes without data, so a network drop cannot block cron forever.
 - Place `db_path` on fast local storage, not on a network filesystem.
 - Pages keep reading the database while a sync runs (SQLite WAL mode).
