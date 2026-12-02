@@ -148,6 +148,12 @@ class SwissParksSdk
 	public array $favorites = [];
 
 
+	/**
+	 * Re-entrancy depth for the exclusive sync file lock
+	 */
+	private int $syncLockDepth = 0;
+
+
 
 	/**
 	 * Constructor
@@ -329,55 +335,63 @@ class SwissParksSdk
 	public function update($force = false): bool
 	{
 
-		try {
+		return $this->withSyncLock(function () use ($force): bool {
 
-			// Get import urls
-			$xml = $this->config['xml_export_offer_url'] . $this->hash;
-			$xmlMapLayer = $this->config['xml_export_map_layer_url'] . $this->hash;
-			$xmlActiveOffers = $this->config['xml_export_active_offers'] . $this->hash;
+			try {
 
-			// Import data from XML into database
-			$importOk = $this->import->import($xml, $force);
-			$mapLayersOk = $this->import->importMapLayers($xmlMapLayer);
-			// Only clean up after a successful offer import so a failed run does not delete offers
-			$cleanupOk = $importOk && $this->import->cleanUpOffers($xmlActiveOffers);
+				// Reload meta inside the lock so last_import reflects any sync that just finished
+				$this->meta = $this->getStoredMeta();
 
-			if ($importOk) {
-				$this->updateMetaVersion();
+				// Get import urls
+				$xml = $this->config['xml_export_offer_url'] . $this->hash;
+				$xmlMapLayer = $this->config['xml_export_map_layer_url'] . $this->hash;
+				$xmlActiveOffers = $this->config['xml_export_active_offers'] . $this->hash;
 
-				// Offer total for the summary line (not the per-run imported count)
-				$offerTotal = 0;
-				$offerCountResult = $this->db->query('SELECT COUNT(*) AS total FROM offer');
-				if ($offerCountResult !== false) {
-					$offerCountRow = $offerCountResult->fetchAssoc();
-					$offerTotal = (int) ($offerCountRow['total'] ?? 0);
+				// Import data from XML into database
+				$importOk = $this->import->import($xml, $force);
+				$mapLayersOk = $this->import->importMapLayers($xmlMapLayer);
+				// Only clean up after a successful offer import so a failed run does not delete offers
+				$cleanupOk = $importOk && $this->import->cleanUpOffers($xmlActiveOffers);
+
+				if ($importOk && $mapLayersOk) {
+					$this->updateMetaVersion();
+
+					// Offer total for the summary line (not the per-run imported count)
+					$offerTotal = 0;
+					$offerCountResult = $this->db->query('SELECT COUNT(*) AS total FROM offer');
+					if ($offerCountResult !== false) {
+						$offerCountRow = $offerCountResult->fetchAssoc();
+						$offerTotal = (int) ($offerCountRow['total'] ?? 0);
+					}
+
+					$details = [
+						'mode=' . ($this->import->lastImportForced ? 'full' : 'incremental'),
+						'imported=' . $this->import->lastImportedOffers,
+						'deleted=' . $this->import->lastDeletedOffers,
+						'offers=' . $offerTotal,
+						'map_layers=' . ($mapLayersOk ? (string) $this->import->lastImportedMapLayers : 'fail'),
+						'cleanup=' . ($cleanupOk ? (string) $this->import->lastCleanupDeletedOffers : 'fail'),
+					];
+					$this->outputCliStatus('sync', true, implode(', ', $details));
+
+					return true;
 				}
 
-				$details = [
-					'mode=' . ($this->import->lastImportForced ? 'full' : 'incremental'),
-					'imported=' . $this->import->lastImportedOffers,
-					'deleted=' . $this->import->lastDeletedOffers,
-					'offers=' . $offerTotal,
-					'map_layers=' . ($mapLayersOk ? (string) $this->import->lastImportedMapLayers : 'fail'),
-					'cleanup=' . ($cleanupOk ? (string) $this->import->lastCleanupDeletedOffers : 'fail'),
-				];
-				$this->outputCliStatus('sync', true, implode(', ', $details));
+				// Map layers can fail on their own, so the message names the failing part
+				$this->outputCliStatus('sync', false, $importOk ? 'Map layer import failed. Check logs.' : 'Offer import failed. Check logs and api_hash configuration.');
 
-				return true;
+				return false;
+
+
+			} catch (Exception $e) {
+
+				$this->outputCliStatus('sync', false, 'ADB sync exception: ' . $e->getMessage());
+
+				return false;
+
 			}
 
-			$this->outputCliStatus('sync', false, 'Offer import failed. Check logs and api_hash configuration.');
-
-			return false;
-
-
-		} catch (Exception $e) {
-
-			$this->outputCliStatus('sync', false, 'ADB sync exception: ' . $e->getMessage());
-
-			return false;
-
-		}
+		});
 
 	}
 
@@ -390,50 +404,91 @@ class SwissParksSdk
 	public function migrate(): bool
 	{
 
-		// Read before recreate() deletes the database, so the migration log can report the version jump
-		$previousVersion = (string) ($this->getStoredMeta()->version ?? '');
+		return $this->withSyncLock(function (): bool {
 
-		// Drop and recreate database file with current schema
-		$this->db->recreate();
+			// Read before recreate() deletes the database, so the migration log can report the version jump
+			$previousVersion = (string) ($this->getStoredMeta()->version ?? '');
 
-		// Re-run setup (triggers a full import)
-		$this->meta = null;
-		$this->setup();
+			// Drop and recreate database file with current schema
+			$this->db->recreate();
 
-		$success = ! empty($this->meta->initialized);
+			// Re-run setup (triggers a full import)
+			$this->meta = null;
+			$this->setup();
 
-		if ($success) {
+			$success = ! empty($this->meta->initialized);
 
-			// Offer total for the summary line (same pattern as update())
-			$offerTotal = 0;
-			$offerCountResult = $this->db->query('SELECT COUNT(*) AS total FROM offer');
-			if ($offerCountResult !== false) {
-				$offerCountRow = $offerCountResult->fetchAssoc();
-				$offerTotal = (int) ($offerCountRow['total'] ?? 0);
+			if ($success) {
+
+				// Offer total for the summary line (same pattern as update())
+				$offerTotal = 0;
+				$offerCountResult = $this->db->query('SELECT COUNT(*) AS total FROM offer');
+				if ($offerCountResult !== false) {
+					$offerCountRow = $offerCountResult->fetchAssoc();
+					$offerTotal = (int) ($offerCountRow['total'] ?? 0);
+				}
+
+				$migrationDetails = [
+					'previous_version' => $previousVersion,
+					'imported_offers' => $this->import->lastImportedOffers,
+					'offers' => $offerTotal,
+				];
+				if (! $this->logMigration($migrationDetails)) {
+					$this->logger->info('Migration log could not be sent to the central server.');
+				}
+
+				$details = [
+					'sdk_version=' . self::VERSION,
+					'imported=' . $this->import->lastImportedOffers,
+					'offers=' . $offerTotal,
+					'map_layers=' . $this->import->lastImportedMapLayers,
+				];
+				$this->outputCliStatus('migrate', true, implode(', ', $details));
+
+			} else {
+				$this->outputCliStatus('migrate', false, 'Import failed. Check logs and api_hash configuration.');
 			}
 
-			$migrationDetails = [
-				'previous_version' => $previousVersion,
-				'imported_offers' => $this->import->lastImportedOffers,
-				'offers' => $offerTotal,
-			];
-			if (! $this->logMigration($migrationDetails)) {
-				$this->logger->info('Migration log could not be sent to the central server.');
-			}
+			return $success;
 
-			$details = [
-				'sdk_version=' . self::VERSION,
-				'imported=' . $this->import->lastImportedOffers,
-				'offers=' . $offerTotal,
-				'map_layers=' . $this->import->lastImportedMapLayers,
-			];
-			$this->outputCliStatus('migrate', true, implode(', ', $details));
+		});
 
-		} else {
-			$this->outputCliStatus('migrate', false, 'Import failed. Check logs and api_hash configuration.');
+	}
+
+
+
+	/**
+	 * Run a callback while holding an exclusive file lock beside the SQLite database
+	 * Prevents concurrent CLI and web imports from hitting SQLite write lock errors
+	 */
+	private function withSyncLock(callable $callback)
+	{
+
+		// Re-entrant within the same process (e.g. migrate() calling setup())
+		if ($this->syncLockDepth > 0) {
+			return $callback();
 		}
 
-		return $success;
+		$lockPath = $this->db->getPath() . '.sync.lock';
+		$handle = @fopen($lockPath, 'c');
+
+		if ($handle === false) {
+			$this->logger->info('Could not open sync lock file: ' . $lockPath);
+
+			return $callback();
+		}
+
+		// Wait until any running import finishes instead of aborting with database is locked
+		flock($handle, LOCK_EX);
+		$this->syncLockDepth++;
+
+		try {
+			return $callback();
+		} finally {
+			$this->syncLockDepth--;
+			flock($handle, LOCK_UN);
+			fclose($handle);
+		}
 
 	}
 
@@ -1364,27 +1419,37 @@ class SwissParksSdk
 			// Without an API hash there is nothing to fetch; skip instead of failing on every request
 			if (! $this->meta->initialized && ! empty($this->hash)) {
 
-				// First successful import marks the SDK as initialized
-				$xml = $this->config['xml_export_offer_url'] . $this->hash;
-				$xmlMapLayer =  $this->config['xml_export_map_layer_url'] . $this->hash;
+				$this->withSyncLock(function (): void {
 
-				$importOk = $this->import->import($xml);
-				$this->import->importMapLayers($xmlMapLayer);
+					// Another process may have finished initialization while we waited for the lock
+					$this->meta = $this->getStoredMeta();
+					if (! empty($this->meta->initialized)) {
+						return;
+					}
 
-				if ($importOk) {
-					$this->model->reloadTargetGroups();
-					$this->model->reloadFieldsOfActivity();
-					$this->model->reloadCategories();
+					// First successful import marks the SDK as initialized
+					$xml = $this->config['xml_export_offer_url'] . $this->hash;
+					$xmlMapLayer = $this->config['xml_export_map_layer_url'] . $this->hash;
 
-					$this->meta->initialized = 1;
-					$this->db->update('meta', [
-						'initialized' => 1,
-						'version' => self::VERSION,
-					]);
-					$this->meta->version = self::VERSION;
-				} else {
-					$this->logger->error('Initial import failed. SDK is not initialized. Check api_hash and run: bash bin/sync.sh --force (or php bin/sync.php --force)');
-				}
+					$importOk = $this->import->import($xml);
+					$this->import->importMapLayers($xmlMapLayer);
+
+					if ($importOk) {
+						$this->model->reloadTargetGroups();
+						$this->model->reloadFieldsOfActivity();
+						$this->model->reloadCategories();
+
+						$this->meta->initialized = 1;
+						$this->db->update('meta', [
+							'initialized' => 1,
+							'version' => self::VERSION,
+						]);
+						$this->meta->version = self::VERSION;
+					} else {
+						$this->logger->error('Initial import failed. SDK is not initialized. Check api_hash and run: bash bin/sync.sh --force (or php bin/sync.php --force)');
+					}
+
+				});
 			}
 		} else {
 			throw new RuntimeException('SDK could not be initialized.');

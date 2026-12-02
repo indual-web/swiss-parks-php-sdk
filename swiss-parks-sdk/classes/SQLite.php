@@ -82,6 +82,17 @@ class SQLite
 
 
 	/**
+	 * Return the resolved SQLite database file path
+	 */
+	public function getPath(): string
+	{
+
+		return $this->path;
+	}
+
+
+
+	/**
 	 * Connect to database and create schema if needed
 	 */
 	private function connect(): bool

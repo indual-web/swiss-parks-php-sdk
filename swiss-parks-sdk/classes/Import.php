@@ -83,6 +83,7 @@ class Import
 
 			// Speed up bulk writes with a single transaction
 			$this->sdk->db->begin();
+			$writeErrors = 0;
 
 			// Remove all layers
 			$this->sdk->db->delete('map_layer');
@@ -126,6 +127,7 @@ class Import
 
 				// Insert map layer
 				if (! $this->sdk->db->insert('map_layer', $mapLayer)) {
+					$writeErrors++;
 					$this->sdk->logger->error("Database error: " . $this->sdk->db->getLastError());
 					continue;
 				}
@@ -201,6 +203,7 @@ class Import
 									$i18n['url'] = '';
 								}
 								if (! $this->sdk->db->insert('map_layer_i18n', $i18n)) {
+									$writeErrors++;
 									$this->sdk->logger->error("Database error: " . $this->sdk->db->getLastError());
 									continue;
 								}
@@ -209,6 +212,13 @@ class Import
 
 					}
 				}
+			}
+
+			if ($writeErrors > 0) {
+				$this->sdk->logger->error('Map layer import failed with ' . $writeErrors . ' database write error(s).');
+				$this->sdk->db->commit();
+
+				return false;
 			}
 
 			// Log
@@ -233,6 +243,9 @@ class Import
 	 */
 	public function import(string $url, bool $force = false): bool
 	{
+
+		// Taken before the download: offers changed during the import are fetched by the next incremental run
+		$startedAt = time();
 
 		$this->lastImportedOffers = 0;
 		$this->lastDeletedOffers = 0;
@@ -291,6 +304,7 @@ class Import
 			// Init
 			$ctrImported = 0;
 			$ctrDeleted = 0;
+			$writeErrors = 0;
 			$offersChecklist = [];
 
 			// Stream offers one by one and commit in chunks of 300, so only one SimpleXML node is in memory at a time
@@ -350,6 +364,7 @@ class Import
 
 				// Error handling
 				if (! $this->insertOrUpdate('offer', $fields, ['offer_id' => $offerId])) {
+					$writeErrors++;
 					$this->sdk->logger->error("Database error (offer id " . $offerId . "): " . $this->sdk->db->getLastError());
 					continue;
 				}
@@ -1004,6 +1019,16 @@ class Import
 				$this->flushImportChunk($chunkIndex, $chunkImportedIds, $chunkProcessed);
 			}
 
+			// Abort on write errors so last_import and cleanup do not treat a partial run as successful
+			if ($writeErrors > 0) {
+				$this->lastImportedOffers = $ctrImported;
+				$this->lastDeletedOffers = $ctrDeleted;
+				$this->sdk->logger->error('Import failed with ' . $writeErrors . ' database write error(s).');
+				$this->sdk->db->commit();
+
+				return false;
+			}
+
 			$this->sdk->logger->info("Successfully imported " . $ctrImported . " offers.");
 
 			// Delete offers which did not get updated
@@ -1027,7 +1052,7 @@ class Import
 				$this->sdk->logger->info("Deleted " . $ctrDeleted . " offers.");
 			}
 
-			$this->sdk->db->update('meta', ['last_import' => time(), 'hash_fingerprint' => $this->hashFingerprint()]);
+			$this->sdk->db->update('meta', ['last_import' => $startedAt, 'hash_fingerprint' => $this->hashFingerprint()]);
 
 			// Rebuild full-text search index after offer mutations
 			if ($this->sdk->db->rebuildOfferFts()) {

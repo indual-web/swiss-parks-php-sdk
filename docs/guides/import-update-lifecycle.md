@@ -38,6 +38,8 @@ Prefer CLI cron. Both commands exit with `1` on failure, so cron monitoring can 
 
 Choose an interval that matches how often offers change.
 
+Only one sync runs at a time. A second run (cron, HTTP or CLI) waits for the running one, using the lock file `<db_path>.sync.lock`. If an offer cannot be written to the database, the run fails (`sync: fail`) and `last_import` stays unchanged, so the next incremental run fetches the offers again. A failed map layer write also fails the run; map layers are rewritten completely on every run.
+
 ## HTTP sync (shared hosting)
 
 Use this only when the host cannot run CLI cron (no SSH). `bin/` is never callable over HTTP.
