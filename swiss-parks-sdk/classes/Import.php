@@ -34,6 +34,9 @@ class Import
 	 * Stats from the last import / map-layer / cleanup run (for CLI output)
 	 */
 	public int $lastImportedOffers = 0;
+	public int $lastNewOffers = 0;
+	public int $lastUpdatedOffers = 0;
+	public int $lastUnchangedOffers = 0;
 	public int $lastDeletedOffers = 0;
 	public bool $lastImportForced = false;
 	public int $lastImportedMapLayers = 0;
@@ -248,6 +251,9 @@ class Import
 		$startedAt = time();
 
 		$this->lastImportedOffers = 0;
+		$this->lastNewOffers = 0;
+		$this->lastUpdatedOffers = 0;
+		$this->lastUnchangedOffers = 0;
 		$this->lastDeletedOffers = 0;
 		$this->lastImportForced = false;
 
@@ -333,10 +339,12 @@ class Import
 				if (! empty($deletedAt) || ($status != OfferStatus::ACTIVE)) {
 					if ($force == false) {
 
-						// Delete offer from db and continue
-						$this->sdk->db->delete('offer', ['offer_id' => $offerId]);
-						$this->sdk->logger->info("\tDeleted offer with ID " . $offerId);
-						$ctrDeleted++;
+						// Delete offer from db and continue; the delta feed repeats deleted offers, so only count stored ones
+						if ($this->sdk->db->get('offer', ['offer_id' => $offerId])->numRows > 0) {
+							$this->sdk->db->delete('offer', ['offer_id' => $offerId]);
+							$this->sdk->logger->info("\tDeleted offer with ID " . $offerId);
+							$ctrDeleted++;
+						}
 					}
 
 					continue;
@@ -362,11 +370,23 @@ class Import
 					'modified_at' => Date::normalizeDateTime($offer->attributes()->modifiedAt),
 				];
 
+				// Read the stored offer before writing, to classify it as new, updated or unchanged
+				$storedOffer = $this->sdk->db->get('offer', ['offer_id' => $offerId], null, ['modified_at'])->fetchAssoc();
+
 				// Error handling
 				if (! $this->insertOrUpdate('offer', $fields, ['offer_id' => $offerId])) {
 					$writeErrors++;
 					$this->sdk->logger->error("Database error (offer id " . $offerId . "): " . $this->sdk->db->getLastError());
 					continue;
+				}
+
+				// Count only written offers; unchanged means the stored modified date is identical
+				if ($storedOffer === null) {
+					$this->lastNewOffers++;
+				} elseif ($storedOffer['modified_at'] === $fields['modified_at']) {
+					$this->lastUnchangedOffers++;
+				} else {
+					$this->lastUpdatedOffers++;
 				}
 
 				// Categories, most park exports only contain the assigned categories but queries need the full chain up to the root

@@ -366,7 +366,9 @@ class SwissParksSdk
 
 					$details = [
 						'mode=' . ($this->import->lastImportForced ? 'full' : 'incremental'),
-						'imported=' . $this->import->lastImportedOffers,
+						'new=' . $this->import->lastNewOffers,
+						'updated=' . $this->import->lastUpdatedOffers,
+						'unchanged=' . $this->import->lastUnchangedOffers,
 						'deleted=' . $this->import->lastDeletedOffers,
 						'offers=' . $offerTotal,
 						'map_layers=' . ($mapLayersOk ? (string) $this->import->lastImportedMapLayers : 'fail'),
