@@ -1049,7 +1049,6 @@ class Import
 
 			// Delete offers which did not get updated
 			if ($force === true) {
-				$this->sdk->logger->info("Deleting offers which were not updated...");
 
 				// Iterate all existing offers
 				$allOffers = $this->sdk->db->get('offer', null, null, ['offer_id']);
@@ -1060,11 +1059,10 @@ class Import
 						$ctrDeleted++;
 					}
 				}
+			}
 
-				if ($ctrDeleted == 0) {
-					$this->sdk->logger->info("\tNothing to delete");
-				}
-			} else {
+			// Log the summary only when offers were removed
+			if ($ctrDeleted > 0) {
 				$this->sdk->logger->info("Deleted " . $ctrDeleted . " offers.");
 			}
 
@@ -1129,7 +1127,6 @@ class Import
 			}
 
 			// Remove inactive offers
-			$this->sdk->logger->info("Clean up offers");
 			$this->sdk->db->begin();
 			$allOffers = $this->sdk->db->get('offer', null, null, ['offer_id']);
 
@@ -1152,10 +1149,8 @@ class Import
 
 			$this->lastCleanupDeletedOffers = $ctrDeleted;
 
-			// Log result
-			if ($ctrDeleted == 0) {
-				$this->sdk->logger->info("\tNo inactive offers");
-			} else {
+			// Log the result only when offers were removed
+			if ($ctrDeleted > 0) {
 				$this->sdk->logger->info("Deleted " . $ctrDeleted . " inactive offer(s).");
 			}
 

@@ -534,7 +534,7 @@ class SQLite
 		$status = (bool) $this->query("INSERT INTO `" . $table . "` (" . $dbFields . ") VALUES (" . $dbValues . ");");
 
 		if (! $status) {
-			$this->sdk->logger->error("INSERT INTO `" . $table . "` (" . $dbFields . ") VALUES (" . $dbValues . ");");
+			$this->sdk->logger->error("Database error on table " . $table . ": " . $this->getLastError());
 		}
 
 		return $status;
@@ -576,7 +576,7 @@ class SQLite
 		$status = (bool) $this->query("UPDATE `" . $table . "` SET " . $dbFields . $dbWhere . ";");
 
 		if (! $status) {
-			$this->sdk->logger->error("UPDATE `" . $table . "` SET " . $dbFields . $dbWhere . ";");
+			$this->sdk->logger->error("Database error on table " . $table . ": " . $this->getLastError());
 		}
 
 		return $status;
@@ -602,7 +602,7 @@ class SQLite
 		$status = (bool) $this->query("DELETE FROM `" . $table . "`" . $dbWhere . ";");
 
 		if (! $status) {
-			$this->sdk->logger->error("DELETE FROM `" . $table . "`" . $dbWhere . ";");
+			$this->sdk->logger->error("Database error on table " . $table . ": " . $this->getLastError());
 		}
 
 		return $status;
