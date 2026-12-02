@@ -31,11 +31,11 @@ Imports offer data into the local SQLite database.
 | `php swiss-parks-sdk/bin/sync.php --config=<path>` | Use a project config file (sets `SWISS_PARKS_SDK_CONFIG`) |
 
 - Exit code: `0` on success, `1` on import failure or exception (suitable for cron monitoring).
-- Stdout: one plain-text line, e.g. `sync: ok (mode=incremental, new=2, updated=1, unchanged=117, deleted=1, offers=120, map_layers=3, cleanup=0)` or `sync: fail (...)`.
+- Stdout: one plain-text line, e.g. `sync: ok (mode=incremental, new=2, updated=1, deleted=1, offers=120, map_layers=3)` or `sync: fail (...)`.
   - `new`: offers that were not stored before
   - `updated`: stored offers whose modified date changed
-  - `unchanged`: stored offers with the same modified date (still rewritten)
-  - `deleted`: stored offers removed in this run
+  - `deleted`: offers removed from the local database in this run, including the cleanup of inactive offers
+  - `cleanup=fail` is added only when the cleanup was skipped, for example because the active offers export was empty
 - Typical use: scheduled cron for incremental updates; `--force` when the local DB is incomplete or after a bad incremental run.
 - Requires a configured `api_hash` (and usually `park_id`) in `config/config.local.php` or the project config.
 

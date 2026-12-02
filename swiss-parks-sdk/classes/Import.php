@@ -36,7 +36,6 @@ class Import
 	public int $lastImportedOffers = 0;
 	public int $lastNewOffers = 0;
 	public int $lastUpdatedOffers = 0;
-	public int $lastUnchangedOffers = 0;
 	public int $lastDeletedOffers = 0;
 	public bool $lastImportForced = false;
 	public int $lastImportedMapLayers = 0;
@@ -253,7 +252,6 @@ class Import
 		$this->lastImportedOffers = 0;
 		$this->lastNewOffers = 0;
 		$this->lastUpdatedOffers = 0;
-		$this->lastUnchangedOffers = 0;
 		$this->lastDeletedOffers = 0;
 		$this->lastImportForced = false;
 
@@ -380,12 +378,10 @@ class Import
 					continue;
 				}
 
-				// Count only written offers; unchanged means the stored modified date is identical
+				// Count only written offers; an offer with the same stored modified date is not counted
 				if ($storedOffer === null) {
 					$this->lastNewOffers++;
-				} elseif ($storedOffer['modified_at'] === $fields['modified_at']) {
-					$this->lastUnchangedOffers++;
-				} else {
+				} elseif ($storedOffer['modified_at'] !== $fields['modified_at']) {
 					$this->lastUpdatedOffers++;
 				}
 

@@ -268,25 +268,24 @@ final class ImportTest extends TestCase
 	/**
 	 * Offers are counted as new, updated or unchanged based on the stored modified date
 	 */
-	public function testImportCountsNewUpdatedAndUnchangedOffers(): void
+	public function testImportCountsNewAndUpdatedOffers(): void
 	{
 
 		$this->assertTrue($this->importFixture());
 		$this->assertSame(2, $this->sdk->import->lastNewOffers);
 
-		// Same export again: nothing changed
+		// Same export again: nothing is new or updated
 		$this->assertTrue($this->importFixture());
 		$this->assertSame(0, $this->sdk->import->lastNewOffers);
 		$this->assertSame(0, $this->sdk->import->lastUpdatedOffers);
-		$this->assertSame(2, $this->sdk->import->lastUnchangedOffers);
 
 		// Newer modified date on the first offer only
 		$xml = simplexml_load_file(self::FIXTURES . '/offers.xml');
 		$xml->Offer[0]['modifiedAt'] = '2026-03-01T10:00:00';
 		$xml->asXML($this->tmpDir . '/offers-update.xml');
 		$this->assertTrue($this->sdk->import->import('file://' . $this->tmpDir . '/offers-update.xml', true));
+		$this->assertSame(0, $this->sdk->import->lastNewOffers);
 		$this->assertSame(1, $this->sdk->import->lastUpdatedOffers);
-		$this->assertSame(1, $this->sdk->import->lastUnchangedOffers);
 	}
 
 

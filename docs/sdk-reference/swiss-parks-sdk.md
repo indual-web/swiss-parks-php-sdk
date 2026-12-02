@@ -246,9 +246,9 @@ Parameters:
 - Runs synchronization from XML export endpoints.
 - Returns `true` on successful offer import, `false` on failure.
 - Writes a plain-text status line to stdout, for example:
-  - `sync: ok (mode=incremental, new=2, updated=1, unchanged=117, deleted=1, offers=120, map_layers=3, cleanup=0)`
+  - `sync: ok (mode=incremental, new=2, updated=1, deleted=1, offers=120, map_layers=3)`
   - `sync: fail (Offer import failed. Check logs and api_hash configuration.)`
-- On success, `map_layers` / `cleanup` are counts; on step failure they are `fail` (offer import may still succeed). Cleanup only runs after a successful offer import, so a failed import deletes no offers. Cleanup is also skipped (`cleanup=fail`) when the active offers export contains no offers, so an empty export never deletes all offers.
+- On success, `map_layers` is a count; on failure it is `fail` (offer import may still succeed). `deleted` counts all offers removed from the local database in this run. Cleanup only runs after a successful offer import, so a failed import deletes no offers. Cleanup is skipped when the active offers export contains no offers, so an empty export never deletes all offers; the status line then adds `cleanup=fail`.
 
 Parameters:
 

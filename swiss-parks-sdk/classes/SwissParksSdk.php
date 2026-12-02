@@ -368,12 +368,16 @@ class SwissParksSdk
 						'mode=' . ($this->import->lastImportForced ? 'full' : 'incremental'),
 						'new=' . $this->import->lastNewOffers,
 						'updated=' . $this->import->lastUpdatedOffers,
-						'unchanged=' . $this->import->lastUnchangedOffers,
-						'deleted=' . $this->import->lastDeletedOffers,
+						'deleted=' . ($this->import->lastDeletedOffers + $this->import->lastCleanupDeletedOffers),
 						'offers=' . $offerTotal,
 						'map_layers=' . ($mapLayersOk ? (string) $this->import->lastImportedMapLayers : 'fail'),
-						'cleanup=' . ($cleanupOk ? (string) $this->import->lastCleanupDeletedOffers : 'fail'),
 					];
+
+					// Show a skipped cleanup only, it deletes nothing and needs attention
+					if (! $cleanupOk) {
+						$details[] = 'cleanup=fail';
+					}
+
 					$this->outputCliStatus('sync', true, implode(', ', $details));
 
 					return true;
