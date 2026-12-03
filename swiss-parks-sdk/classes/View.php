@@ -1359,13 +1359,15 @@ class View
 		$templateData['OFFER_ABSTRACT'] = ! empty($offer->abstract) ? $offer->abstract : '';
 
 		// Description
+		$hasRouteCondition = ! empty($offer->route_condition_color) && ! empty($offer->route_condition);
 		$description = '<div class="detail_text"' . $langAttr . '><p>';
 		if (! empty($this->config['show_park_name'])) {
-			$description .= '<strong>' . $offer->park . '</strong> - ';
+			// Route condition is a block element, so no separator is needed before it
+			$description .= '<strong>' . $offer->park . '</strong>' . ($hasRouteCondition ? '' : ' - ');
 		}
 
 		// Route condition
-		if (! empty($offer->route_condition_color) && ! empty($offer->route_condition)) {
+		if ($hasRouteCondition) {
 			$description .= '
 				<div class="route_condition ' . $offer->route_condition_color . '">' . $offer->route_condition . '</div>
 			';
