@@ -429,4 +429,41 @@ class Format
 	}
 
 
+
+	/**
+	 * Truncate HTML string safely; falls back to stripped plain text if truncation leaves unclosed tags
+	 */
+	public static function truncateHtml(string $html, int $length, string $allowedTags = '<a>', string $suffix = '...'): string
+	{
+
+		$filtered = strip_tags($html, $allowedTags);
+		if (mb_strlen($filtered) <= $length) {
+			return $filtered;
+		}
+
+		$truncated = mb_substr($filtered, 0, $length);
+		$hasUnclosedTag = (bool) preg_match('/<[^>]*$/', $truncated);
+
+		if (! $hasUnclosedTag) {
+			$voidTags = ['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr'];
+			preg_match_all('/<([a-z][a-z0-9]*)\b[^>]*?(?<!\/)>/i', $truncated, $openMatches);
+			preg_match_all('/<\/([a-z][a-z0-9]*)\s*>/i', $truncated, $closeMatches);
+
+			$openTags = array_values(array_filter(
+				array_map('strtolower', $openMatches[1]),
+				static fn(string $tag): bool => ! in_array($tag, $voidTags, true)
+			));
+			$closeTags = array_map('strtolower', $closeMatches[1]);
+
+			$hasUnclosedTag = array_count_values($openTags) != array_count_values($closeTags);
+		}
+
+		if ($hasUnclosedTag) {
+			$plain = strip_tags($html);
+			return (mb_strlen($plain) > $length) ? mb_substr($plain, 0, $length) . $suffix : $plain;
+		}
+
+		return $truncated . $suffix;
+	}
+
 }

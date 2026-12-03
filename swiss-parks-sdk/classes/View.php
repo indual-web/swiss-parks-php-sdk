@@ -1044,10 +1044,9 @@ class View
 						}
 
 						// Set description medium
-						$descriptionMedium = strip_tags($offer->description_medium ?? '', '<a>');
-						if ($inTab && (mb_strlen($descriptionMedium) > 250)) {
-							$descriptionMedium = mb_substr($descriptionMedium, 0, 250) . '...';
-						}
+						$descriptionMedium = $inTab
+							? Format::truncateHtml($offer->description_medium ?? '', 250, '<a>')
+							: strip_tags($offer->description_medium ?? '', '<a>');
 						$output .= Format::autoTextFormat($descriptionMedium);
 						
 						if (! empty($this->sdk->config['show_button_in_overview'])) {
