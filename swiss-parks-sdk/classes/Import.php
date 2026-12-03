@@ -379,10 +379,13 @@ class Import
 				}
 
 				// Count only written offers; an offer with the same stored modified date is not counted
+				$offerChanged = false;
 				if ($storedOffer === null) {
 					$this->lastNewOffers++;
+					$offerChanged = true;
 				} elseif ($storedOffer['modified_at'] !== $fields['modified_at']) {
 					$this->lastUpdatedOffers++;
+					$offerChanged = true;
 				}
 
 				// Categories, most park exports only contain the assigned categories but queries need the full chain up to the root
@@ -1025,9 +1028,11 @@ class Import
 					$this->insertOrUpdate('project', $fields, ['offer_id' => $offerId]);
 				}
 
-				// Check off this offer
+				// Check off this offer; log only offers that were actually added or updated
 				$offersChecklist[$offerId] = true;
-				$chunkImportedIds[] = $offerId;
+				if ($offerChanged) {
+					$chunkImportedIds[] = $offerId;
+				}
 				$ctrImported++;
 			}
 
@@ -1045,7 +1050,11 @@ class Import
 				return false;
 			}
 
-			$this->sdk->logger->info("Successfully imported " . $ctrImported . " offers.");
+			// Log only effectively new or updated offers
+			$changedOffers = $this->lastNewOffers + $this->lastUpdatedOffers;
+			if ($changedOffers > 0) {
+				$this->sdk->logger->info("Successfully imported " . $changedOffers . " offers.");
+			}
 
 			// Delete offers which did not get updated
 			if ($force === true) {
@@ -1068,8 +1077,8 @@ class Import
 
 			$this->sdk->db->update('meta', ['last_import' => $startedAt, 'hash_fingerprint' => $this->hashFingerprint()]);
 
-			// Rebuild full-text search index after offer mutations
-			if ($this->sdk->db->rebuildOfferFts()) {
+			// Rebuild full-text search index only when offers were added, updated or deleted
+			if (($changedOffers > 0 || $ctrDeleted > 0) && $this->sdk->db->rebuildOfferFts()) {
 				$this->sdk->logger->info('Rebuilt offer full-text search index.');
 			}
 
@@ -1394,11 +1403,13 @@ class Import
 	private function flushImportChunk(int &$chunkIndex, array &$chunkImportedIds, int &$chunkProcessed): void
 	{
 
-		$chunkIndex++;
-		$this->sdk->logger->info(
-			"\tChunk " . $chunkIndex . ": imported " . count($chunkImportedIds)
-			. " offers (ids: " . implode(',', $chunkImportedIds) . ")"
-		);
+		if (! empty($chunkImportedIds)) {
+			$chunkIndex++;
+			$this->sdk->logger->info(
+				"\tChunk " . $chunkIndex . ": imported " . count($chunkImportedIds)
+				. " offers (ids: " . implode(',', $chunkImportedIds) . ")"
+			);
+		}
 
 		// Persist this chunk: Keeps finished work if the import aborts mid-run
 		$this->sdk->db->commit();

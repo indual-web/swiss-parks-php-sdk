@@ -1445,11 +1445,13 @@ class SwissParksSdk
 					// First successful import marks the SDK as initialized
 					$xml = $this->config['xml_export_offer_url'] . $this->hash;
 					$xmlMapLayer = $this->config['xml_export_map_layer_url'] . $this->hash;
+					$xmlActiveOffers = $this->config['xml_export_active_offers'] . $this->hash;
 
 					$importOk = $this->import->import($xml);
 					$this->import->importMapLayers($xmlMapLayer);
 
 					if ($importOk) {
+						$this->import->cleanUpOffers($xmlActiveOffers);
 						$this->model->reloadTargetGroups();
 						$this->model->reloadFieldsOfActivity();
 						$this->model->reloadCategories();

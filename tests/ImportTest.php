@@ -379,6 +379,44 @@ final class ImportTest extends TestCase
 
 
 	/**
+	 * Unchanged offers are omitted from chunk logs and summaries, and FTS is not rebuilt on no-op incremental runs
+	 */
+	public function testImportLogsOnlyChangedOffers(): void
+	{
+
+		$logPath = $this->tmpDir . '/import.log';
+
+		// Initial import logs both new offers and rebuilds FTS
+		$this->assertTrue($this->importFixture());
+		$initialLog = (string) file_get_contents($logPath);
+		$this->assertStringContainsString('Chunk 1: imported 2 offers (ids: 101,102)', $initialLog);
+		$this->assertStringContainsString('Successfully imported 2 offers.', $initialLog);
+		$this->assertStringContainsString('Rebuilt offer full-text search index.', $initialLog);
+
+		// Re-importing identical offers logs neither chunks, summary count nor FTS rebuild
+		file_put_contents($logPath, '');
+		$this->assertTrue($this->importFixture());
+		$noopLog = (string) file_get_contents($logPath);
+		$this->assertStringNotContainsString('Chunk ', $noopLog);
+		$this->assertStringNotContainsString('Successfully imported', $noopLog);
+		$this->assertStringNotContainsString('Rebuilt offer full-text search index.', $noopLog);
+		$this->assertStringContainsString('Import finished successfully.', $noopLog);
+
+		// Updating only offer 101 logs only offer 101 and rebuilds FTS
+		file_put_contents($logPath, '');
+		$xml = simplexml_load_file(self::FIXTURES . '/offers.xml');
+		$xml->Offer[0]['modifiedAt'] = '2026-03-01T10:00:00';
+		$xml->asXML($this->tmpDir . '/offers-update.xml');
+		$this->assertTrue($this->sdk->import->import('file://' . $this->tmpDir . '/offers-update.xml', true));
+		$updateLog = (string) file_get_contents($logPath);
+		$this->assertStringContainsString('Chunk 1: imported 1 offers (ids: 101)', $updateLog);
+		$this->assertStringContainsString('Successfully imported 1 offers.', $updateLog);
+		$this->assertStringContainsString('Rebuilt offer full-text search index.', $updateLog);
+	}
+
+
+
+	/**
 	 * Import the offer fixture and refresh the model caches like SwissParksSdk::setup() does
 	 */
 	private function importFixture(): bool
