@@ -14,7 +14,7 @@ When to use which script, cron and HTTP sync: [import and update lifecycle](./im
 | --- | --- |
 | `sync.sh` / `sync.php` | Import offers from the XML export (incremental or full); CLI only |
 | `sync-smoke.sh` | Smoke check: optional sync, then assert the `offer` table is non-empty |
-| `migrate.sh` / `migrate.php` | Delete SQLite DB, recreate schema, full import; CLI only |
+| `migrate.sh` / `migrate.php` | Build SQLite DB beside the live file, recreate schema, full import, replace the live file on success; CLI only |
 | `upgrade-sdk.sh` | Download a release ZIP, update core files, run migrate |
 | `swiss-parks-sdk` | Composer CLI entry (`vendor/bin/swiss-parks-sdk`) with the subcommands `migrate` and `sync` |
 
@@ -61,7 +61,7 @@ Rebuilds the local database from the current schema and runs a full import.
 | Invocation | Behaviour |
 | --- | --- |
 | `bash swiss-parks-sdk/bin/migrate.sh` | Wrapper around `migrate.php` |
-| `php swiss-parks-sdk/bin/migrate.php` | Deletes the SQLite file, recreates it from `database/schema.sql`, full import |
+| `php swiss-parks-sdk/bin/migrate.php` | Builds a new SQLite file from `database/schema.sql` beside the live one, full import, replaces the live file on success; on failure the live file is kept |
 | `php swiss-parks-sdk/bin/migrate.php --if-outdated` | Migrates only when the database has no imported data yet or its stored version is lower than `SwissParksSdk::VERSION`; otherwise prints `migrate: skip (...)` and exits `0` |
 | `php swiss-parks-sdk/bin/migrate.php --config=<path>` | Use a project config file (sets `SWISS_PARKS_SDK_CONFIG`) |
 

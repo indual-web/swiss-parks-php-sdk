@@ -5,7 +5,7 @@
 |
 | Built by indual · www.indual.ch
 |
-| Drop SQLite DB, recreate schema, run full import
+| Build SQLite DB beside the live file, recreate schema, run full import, replace the live file on success
 |
 | Usage:
 |   php bin/migrate.php                       Always migrate

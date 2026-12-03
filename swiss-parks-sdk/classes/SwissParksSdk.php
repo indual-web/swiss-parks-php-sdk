@@ -405,17 +405,17 @@ class SwissParksSdk
 
 	/**
 	 * Migrate database updates
-	 * Rebuilds the database from scratch and runs a full import
+	 * Rebuilds the database from scratch beside the live file and runs a full import, the live file is replaced only on success
 	 */
 	public function migrate(): bool
 	{
 
 		return $this->withSyncLock(function (): bool {
 
-			// Read before recreate() deletes the database, so the migration log can report the version jump
+			// Read before recreate() switches to the new database, so the migration log can report the version jump
 			$previousVersion = (string) ($this->getStoredMeta()->version ?? '');
 
-			// Drop and recreate database file with current schema
+			// Build the new database with current schema beside the live file, the site keeps serving the old data
 			$this->db->recreate();
 
 			// Re-run setup (triggers a full import)
@@ -425,6 +425,9 @@ class SwissParksSdk
 			$success = ! empty($this->meta->initialized);
 
 			if ($success) {
+
+				// Replace the live database only after a complete import
+				$this->db->activate();
 
 				// Offer total for the summary line (same pattern as update())
 				$offerTotal = 0;
@@ -452,6 +455,9 @@ class SwissParksSdk
 				$this->outputCliStatus('migrate', true, implode(', ', $details));
 
 			} else {
+
+				// Keep the live database, only the incomplete build is dropped
+				$this->db->discard();
 				$this->outputCliStatus('migrate', false, 'Import failed. Check logs and api_hash configuration.');
 			}
 

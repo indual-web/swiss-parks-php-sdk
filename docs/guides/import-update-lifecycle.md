@@ -19,7 +19,7 @@ How offer data gets into the local SQLite database and how to keep it current. C
 | --- | --- |
 | Regular updates | Incremental sync from cron, for example every 4 hours. It fetches only offers changed since the last import |
 | Local data incomplete or a sync failed | Full sync with `--force` (HTTP: `force=1`) |
-| SDK update | Migration: deletes the SQLite file, recreates the schema from `database/schema.sql` and runs a full import. `upgrade-sdk.sh` and the Composer scripts run it automatically ([upgrade](./upgrading.md)) |
+| SDK update | Migration: builds a new SQLite file beside the live one from `database/schema.sql`, runs a full import and replaces the live file on success (no downtime while importing). `upgrade-sdk.sh` and the Composer scripts run it automatically ([upgrade](./upgrading.md)) |
 | Check after install or in monitoring | `sync-smoke.sh` (ZIP installations) |
 
 Every release raises `SwissParksSdk::VERSION` and needs one migration. There are no incremental schema migrations.

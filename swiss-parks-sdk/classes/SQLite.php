@@ -37,6 +37,12 @@ class SQLite
 
 
 	/**
+	 * Path to the live database file while a temporary one is built
+	 */
+	private string $livePath = '';
+
+
+	/**
 	 * Last error message
 	 */
 	protected string $lastError = '';
@@ -342,23 +348,88 @@ class SQLite
 
 
 	/**
-	 * Recreate database from scratch (drop file and rebuild schema)
+	 * Build a fresh database beside the live file (schema only, the live file stays untouched)
 	 */
 	public function recreate(): void
+	{
+
+		// Connect to the temporary file, activate() or discard() decide what happens to it
+		$this->livePath = $this->path;
+		$this->path = $this->livePath . '.new';
+
+		// Close connection
+		$this->connection = null;
+
+		// Remove leftovers of an earlier build
+		$this->removeFiles($this->path);
+
+		// Reconnect and rebuild schema
+		$this->connect();
+
+	}
+
+
+
+	/**
+	 * Replace the live database file with the temporary database built by recreate()
+	 */
+	public function activate(): void
+	{
+
+		// Flush the WAL into the main file, otherwise its frames would be lost with the rename
+		$this->connection->exec('PRAGMA wal_checkpoint(TRUNCATE);');
+		$this->connection = null;
+
+		// Old WAL files must not be applied to the new file
+		foreach (['-wal', '-shm'] as $suffix) {
+			if (file_exists($this->livePath . $suffix)) {
+				unlink($this->livePath . $suffix);
+			}
+		}
+
+		if (! rename($this->path, $this->livePath)) {
+			throw new RuntimeException('The new database could not replace the live database: ' . $this->livePath);
+		}
+
+		// Reconnect to the new live file
+		$this->path = $this->livePath;
+		$this->connect();
+
+	}
+
+
+
+	/**
+	 * Drop the temporary database built by recreate() and reconnect to the live file
+	 */
+	public function discard(): void
 	{
 
 		// Close connection
 		$this->connection = null;
 
-		// Remove database files
-		foreach ([$this->path, $this->path . '-wal', $this->path . '-shm'] as $file) {
+		// Remove the temporary files
+		$this->removeFiles($this->path);
+
+		// Reconnect to the untouched live file
+		$this->path = $this->livePath;
+		$this->connect();
+
+	}
+
+
+
+	/**
+	 * Remove a database file together with its WAL and shared memory files
+	 */
+	private function removeFiles(string $path): void
+	{
+
+		foreach ([$path, $path . '-wal', $path . '-shm'] as $file) {
 			if (file_exists($file)) {
 				unlink($file);
 			}
 		}
-
-		// Reconnect and rebuild schema
-		$this->connect();
 
 	}
 

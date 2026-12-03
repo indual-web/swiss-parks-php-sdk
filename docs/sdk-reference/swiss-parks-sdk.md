@@ -277,7 +277,7 @@ Parameters:
 
 ### `migrate()`
 
-- Rebuilds the SQLite database: deletes the database file, recreates it with the current schema, and runs a full import.
+- Rebuilds the SQLite database: builds a new file beside the live one (`<db_path>.new`) with the current schema and runs a full import. The live database stays online and unchanged until the import succeeds, then the new file replaces it. On failure the new file is dropped and the live database is kept.
 - On success, may notify `migration_log_url` (see [configuration](../guides/configuration.md)); a failed notify does not fail the migration. The signed report contains the SDK version and the previous version, PHP version and SAPI, operating system, install type (`zip` or `composer`), URL or host name, script path, `park_id`, `api_hash` and the offer counts.
 - Returns `true` when the SDK is initialized after import, `false` otherwise.
 - Prefer `bin/migrate.sh` / `bin/upgrade-sdk.sh` (ZIP) or `vendor/bin/swiss-parks-sdk migrate` (Composer) over calling this from your page code.
