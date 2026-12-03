@@ -2026,7 +2026,7 @@ class View
 				$originalOffer = $this->sdk->model->getOffer($originalOfferId, true);
 
 				// Get original offer category
-				$originalCategoryId = ! empty($_GET['original_category']) ? intval($_GET['original_category']) : $originalOffer->root_category;
+				$originalCategoryId = ! empty($_GET['original_category']) ? intval($_GET['original_category']) : ($originalOffer->root_category ?? null);
 
 				// Set back button label
 				$backButtonLabel = ($originalCategoryId != Category::PROJECT) ? $this->sdk->lang->get('back_to_route') : $this->sdk->lang->get('back_to_project');
@@ -2043,7 +2043,7 @@ class View
 					if (! empty($this->config['seo_urls']) && ($this->config['seo_urls'] === true)) {
 
 						// Set seo back link
-						$backLink = $this->getSeoDetailUrl($originalOfferId, $originalOffer->title) . '#tab_5';
+						$backLink = $this->getSeoDetailUrl($originalOfferId, $originalOffer->title ?? '') . '#tab_5';
 					}
 
 					// Default urls
@@ -3095,7 +3095,7 @@ class View
 	/**
 	 * Get seo detail url by offer id and title
 	 */
-	public function getSeoDetailUrl(int $offerId = 0, string $title = '', ?int $poi = null, bool $includeScriptUrl = true): string
+	public function getSeoDetailUrl(int $offerId = 0, ?string $title = '', ?int $poi = null, bool $includeScriptUrl = true): string
 	{
 
 		// Get detail slugs
@@ -3104,7 +3104,7 @@ class View
 		$resetSlug = ! empty($this->config['seo_url_reset_slug']) ? $this->config['seo_url_reset_slug'] : '';
 
 		// Generate title slug
-		$titleSlug = Format::urlSlug($title, ['transliterate' => true]);
+		$titleSlug = Format::urlSlug($title ?? '', ['transliterate' => true]);
 
 		// Prepare script url
 		$scriptUrl = $this->scriptUrl;
