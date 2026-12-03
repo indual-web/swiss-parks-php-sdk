@@ -141,6 +141,7 @@ return [
 	| 'show_fields_of_activity_filter' => Show fields of activity filter
 	| 'show_route_filter_min_count' => Define minimum activities for route filter
 	| 'offers_per_page' => How many offers should be displayed per page?
+	| 'ignore_hint_order' => Sort offers without hint priority (default for all lists, overridable per list via filter)
 	| 'n_th_point' => Each n-th point of routes shown on the overview map (speeds up overviews with map)
 	| 'n_th_point_min_count' => Routes with less than this amount of route points won't be shortened
 	| 'pagination_max_numbers' => Define how many pages should be displayed in the pagination (in overviews)
@@ -166,6 +167,7 @@ return [
 	'show_fields_of_activity_filter' => true,
 	'show_route_filter_min_count' => 5,
 	'offers_per_page' => 10,
+	'ignore_hint_order' => false,
 	'n_th_point' => 2,
 	'n_th_point_min_count' => 100,
 	'pagination_max_numbers' => 5,

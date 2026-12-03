@@ -922,7 +922,7 @@ class SwissParksSdk
 			return [];
 		}
 
-		$result = $this->model->filterOffers(['offers' => $poi]);
+		$result = $this->model->filterOffers(['offers' => $poi], null, null, false, false, (bool) $this->config['ignore_hint_order']);
 
 		return is_array($result) ? ($result['data'] ?? []) : [];
 	}
@@ -1316,6 +1316,9 @@ class SwissParksSdk
 		bool $mapMode = false
 	): array {
 
+		// Per list override from $filter, otherwise the config default
+		$ignoreHintOrder = (bool) ($filter['ignore_hint_order'] ?? $this->config['ignore_hint_order']);
+
 		$filter = $this->normalizeOffersFilter($parkId, $categories, $filter, $ignoreFilter);
 
 		$offset = 0;
@@ -1323,7 +1326,7 @@ class SwissParksSdk
 			$offset = ($page - 1) * $this->config['offers_per_page'];
 		}
 
-		$result = $this->model->filterOffers($filter, $limit, $offset, $returnMinimal, $mapMode);
+		$result = $this->model->filterOffers($filter, $limit, $offset, $returnMinimal, $mapMode, $ignoreHintOrder);
 
 		return is_array($result) ? $result : ['data' => [], 'total' => 0];
 	}

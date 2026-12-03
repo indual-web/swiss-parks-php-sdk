@@ -95,6 +95,8 @@ See [SEO URLs](./seo-urls.md) for patterns and CMS routing.
   - Minimum activity count before the route filter is shown.
 - `offers_per_page` (default: `10`)
   - Offers rendered per overview page.
+- `ignore_hint_order` (default: `false`)
+  - Default sort order for all offer lists. `false`: hints first. `true`: sorted by date and title without hint priority. Overridable per list with the filter option `ignore_hint_order` ([filter options](../sdk-reference/filter-options.md#list-options)).
 - `n_th_point` (default: `2`)
   - Keep every n-th route point on the overview map (speeds up large maps).
 - `n_th_point_min_count` (default: `100`)

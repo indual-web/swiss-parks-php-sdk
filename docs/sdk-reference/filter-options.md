@@ -91,6 +91,12 @@ Additional structured filters supported by the model/query layer:
   - Does not affect other filters; accessibility is also auto-hidden when the export contains only projects.
 - Empty filter dropdowns (categories, target groups, fields of activity, accessibilities) are not rendered when they have no selectable options.
 
+## List options
+
+- `ignore_hint_order` (`bool`)
+  - Overrides the config default `ignore_hint_order` for the list rendered by this call (`showOffersList()`, `showOffersMap()`, `getOffersList()`). `true`: sorted by date and title without hint priority. `false`: hints first.
+  - The favorites list and the POI list (`showOfferPoiList()`) have no filter argument from the integrator and use the config default.
+
 ## Runtime notes
 
 - Filter values can be sourced from POST, allowed GET params, and session state.
