@@ -315,7 +315,7 @@ return [
 	|
 	*/
 	'use_sessions' => true,
-	'session_name' => "parks_api",
+	'session_name' => "parks_sdk",
 
 
 	/*

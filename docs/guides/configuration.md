@@ -183,7 +183,7 @@ The active language is passed to the constructor: `new SwissParksSdk('fr')`. Mis
 
 - `use_sessions` (default: `true`)
   - Enables SDK session state for filter persistence and favorites (`toggleFavorite` requires this). The `SwissParksSdk` constructor starts a PHP session only when enabled, page rendering is bootstrapped, no session is active and headers are not sent yet.
-- `session_name` (default: `parks_api`)
+- `session_name` (default: `parks_sdk`)
   - Session/cookie namespace prefix (also used for the favorites cookie).
 
 ## Logs and date formats
