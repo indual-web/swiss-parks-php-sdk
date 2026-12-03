@@ -17,10 +17,10 @@ class Format
 	/**
 	 * Format multi-line contact/address text: link URLs and emails, optional strong first line
 	 */
-	public static function autoTextFormat(string $string, bool $firstLineStrong = false): string {
+	public static function autoTextFormat(?string $string, bool $firstLineStrong = false): string {
 
 		$return = '';
-		if ($string != '') {
+		if ($string !== null && $string !== '') {
 
 			// Process line by line so each value can become a link or stay plain text
 			$isFirstLine = true;

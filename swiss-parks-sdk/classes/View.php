@@ -2943,7 +2943,11 @@ class View
 
 		// Return string
 		if (! empty($offer->additional_informations) || ! empty($additionalInfo)) {
-			return $this->renderDetailBlock('', '<p>' . Format::autoTextFormat($offer->additional_informations) . '</p>' . $additionalInfo, 'block additional_informations');
+			$content = ! empty($offer->additional_informations)
+				? '<p>' . Format::autoTextFormat($offer->additional_informations) . '</p>'
+				: '';
+
+			return $this->renderDetailBlock('', $content . $additionalInfo, 'block additional_informations');
 		}
 
 		return '';
