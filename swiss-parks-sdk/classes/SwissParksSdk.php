@@ -22,7 +22,7 @@ class SwissParksSdk
 	/**
 	 * SDK release version (matches the vX.Y git tag)
 	 */
-	public const VERSION = '22.2';
+	public const VERSION = '22.3';
 
 
 	/**
