@@ -178,6 +178,8 @@ The active language is passed to the constructor: `new SwissParksSdk('fr')`. Mis
   - Controls whether offers without the selected language are still shown via fallback.
 - `language_priority` (default: per-language fallback lists)
   - Ordered fallback languages when content is missing in the active language.
+- `language_overrides` (default: `[]`)
+  - Per-language map of label overrides applied on top of `swiss-parks-sdk/lang/<language>.php` (for example `['de' => ['offer_documents_public' => 'Flyer']]`). Works for both PHP-rendered labels and `__LANG[...]__` template placeholders without touching SDK core files.
 
 ## Sessions
 

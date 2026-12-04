@@ -306,6 +306,7 @@ return [
 		'it' => ['fr', 'de', 'en'],
 		'en' => ['de', 'fr', 'it'],
 	],
+	'language_overrides' => [],
 
 
 	/*

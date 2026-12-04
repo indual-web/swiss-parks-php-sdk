@@ -68,12 +68,18 @@ class Language
 			$this->sdk->abort('Your language file does not appear to be formatted correctly.');
 		}
 
+		// Apply integrator label overrides for the active language
+		$langKey = strtolower($langId);
+		if (! empty($this->sdk->config['language_overrides'][$langKey]) && is_array($this->sdk->config['language_overrides'][$langKey])) {
+			$labels = array_replace($labels, $this->sdk->config['language_overrides'][$langKey]);
+		}
+
 		// Set labels
 		$this->labels = $labels;
 
 		// Set language id
 		$this->langId = $langId;
-		$this->lang = strtolower($langId);
+		$this->lang = $langKey;
 
 	}
 
